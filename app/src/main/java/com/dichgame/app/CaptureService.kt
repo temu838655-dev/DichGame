@@ -694,11 +694,10 @@ class CaptureService : Service() {
 
     private fun enqueue(lines: List<Line>, speechMs: Long, seenAt: Long, replace: Boolean) {
         if (lines.isEmpty()) return
-        var rep = replace
         // nhân vật đã nói trong ASR thì biết thời gian nói thật; câu chỉ có chữ thì ước lượng theo tốc độ nói đã nghe được
         var ms = speechMs
         if (ms == 0L && rate.cps > 0f) ms = (lines.sumOf { l -> l.text.count { c -> !c.isWhitespace() } } * 1000f / rate.cps).toLong()
-        val incoming = Job(lines, lines[0].src, ms, rep, seenAt)
+        val incoming = Job(lines, lines[0].src, ms, replace, seenAt)
         if (replace) {
             // Bản đầy đủ hơn phải thay đúng vị trí câu cũ trong hàng đợi.
             // Nếu chỉ xóa câu cũ rồi addLast(), thứ tự có thể thành B, A-mới thay vì A-mới, B.
@@ -707,11 +706,13 @@ class CaptureService : Service() {
                     fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
                 } }
             }
-            if (inserted) rep = false
+            if (inserted) {
+                pump()
+                return
+            }
         }
-        val job = if (rep == incoming.replace) incoming else Job(lines, lines[0].src, ms, false, seenAt)
         while (jobs.size >= maxJobs) { jobs.removeFirst(); stats.inc("hang_day") }
-        jobs.addLast(job)
+        jobs.addLast(incoming)
         pump()
     }
 
