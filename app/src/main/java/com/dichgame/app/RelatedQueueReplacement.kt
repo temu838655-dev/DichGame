@@ -63,3 +63,7 @@ internal fun shouldSkipStaleQueuedJob(
     hasNewerJobs: Boolean,
     maxAgeMs: Long = 8_000L,
 ): Boolean = hasNewerJobs && ageMs > maxAgeMs
+
+/** Chỉ coi hàng đợi có việc mới hơn nếu timestamp của ít nhất một job thực sự lớn hơn. */
+internal fun hasNewerQueuedJob(candidateSeenAt: Long, queuedSeenAt: Iterable<Long>): Boolean =
+    queuedSeenAt.any { it > candidateSeenAt }
