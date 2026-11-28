@@ -26,6 +26,56 @@ class RecentLinesTest {
         assertEquals("Anna", s[1].speaker)
     }
 
+
+    @Test fun identicalOriginalFromDifferentSpeakersKeepsSeparateEntries() {
+        RecentLines.clear()
+        RecentLines.add("I will remember this.", "Tôi sẽ nhớ điều này.", "Anna", false, 1)
+        RecentLines.add("I will remember this.", "Tôi sẽ ghi nhớ.", "Ben", false, 2)
+
+        val s = RecentLines.snapshot()
+        assertEquals(2, s.size)
+        assertEquals("Ben", s[0].speaker)
+        assertEquals("Anna", s[1].speaker)
+    }
+
+    @Test fun sameSpeakerCorrectionReplacesOnlyThatSpeakersEntry() {
+        RecentLines.clear()
+        RecentLines.add("Stay close to me.", "Ở gần tôi.", "Anna", true, 1)
+        RecentLines.add("Stay close to me.", "Hãy ở sát bên tôi.", "Ben", false, 2)
+        RecentLines.add("stay close to me", "Đừng rời xa tôi.", "Anna", false, 3)
+
+        val s = RecentLines.snapshot()
+        assertEquals(2, s.size)
+        assertEquals("Đừng rời xa tôi.", s[0].vi)
+        assertEquals("Anna", s[0].speaker)
+        assertEquals("Hãy ở sát bên tôi.", s[1].vi)
+        assertEquals("Ben", s[1].speaker)
+    }
+
+    @Test fun unknownSpeakerDoesNotOverwriteSeveralKnownSpeakerEntries() {
+        RecentLines.clear()
+        RecentLines.add("We are not leaving.", "Chúng ta không đi.", "Anna", false, 1)
+        RecentLines.add("We are not leaving.", "Chúng ta sẽ ở lại.", "Ben", false, 2)
+        RecentLines.add("We are not leaving.", "Không ai rời đi.", null, false, 3)
+
+        val s = RecentLines.snapshot()
+        assertEquals(3, s.size)
+        assertEquals(null, s[0].speaker)
+        assertEquals("Ben", s[1].speaker)
+        assertEquals("Anna", s[2].speaker)
+    }
+
+    @Test fun unknownSpeakerCanRefreshSingleUnambiguousEntry() {
+        RecentLines.clear()
+        RecentLines.add("Keep moving.", "Tiếp tục di chuyển.", "Anna", true, 1)
+        RecentLines.add("Keep moving.", "Cứ tiếp tục.", null, false, 2)
+
+        val s = RecentLines.snapshot()
+        assertEquals(1, s.size)
+        assertEquals("Cứ tiếp tục.", s.single().vi)
+        assertEquals(null, s.single().speaker)
+    }
+
     @Test fun blanksAreIgnoredAndClearWorks() {
         RecentLines.clear()
         RecentLines.add("  ", "x", null, false, 1)
