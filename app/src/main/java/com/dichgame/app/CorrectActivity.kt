@@ -44,12 +44,19 @@ class CorrectActivity : Activity() {
                     if (t.isEmpty() || t == e.vi) {
                         Toast.makeText(this@CorrectActivity, "Chưa có gì thay đổi.", Toast.LENGTH_SHORT).show()
                     } else {
-                        val saved = LearnedTranslations.saveManual(
-                            this@CorrectActivity, profile, game, e.lang, e.speaker, false, e.orig, t)
-                        Toast.makeText(this@CorrectActivity,
-                            if (saved) "Đã lưu bản sửa riêng cho ${e.speaker ?: "người nói chưa xác định"} · ${e.lang.uppercase()}. Bản sửa sẽ được ưu tiên lần sau."
-                            else "Không thể lưu bản sửa. Hãy kiểm tra game đang chọn hoặc dung lượng bộ nhớ dịch.",
-                            if (saved) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                        val queued = LearnedTranslations.saveManual(
+                            this@CorrectActivity, profile, game, e.lang, e.speaker, false, e.orig, t
+                        ) { durable ->
+                            runOnUiThread {
+                                Toast.makeText(this@CorrectActivity,
+                                    if (durable) "Đã lưu an toàn bản sửa cho ${e.speaker ?: "người nói chưa xác định"} · ${e.lang.uppercase()}."
+                                    else "Chưa thể ghi bản sửa xuống máy. App sẽ thử lưu lại; hãy giữ ứng dụng mở thêm một chút.",
+                                    if (durable) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        if (!queued) Toast.makeText(this@CorrectActivity,
+                            "Không thể đưa bản sửa vào hàng đợi lưu. Hãy kiểm tra dung lượng bộ nhớ.",
+                            Toast.LENGTH_LONG).show()
                     }
                 }, Ui.lpm(this@CorrectActivity, 8, 0, WRAP_CONTENT))
                 put(c, 0, 10)
