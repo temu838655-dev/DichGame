@@ -40,6 +40,7 @@ class PhoneAudioCapture(
     }
 
     @Volatile private var running = false
+    @Volatile private var recorder: AudioRecord? = null
     @Volatile var mode = "none"
         private set
     private var thread: Thread? = null
@@ -52,8 +53,27 @@ class PhoneAudioCapture(
 
     fun stop() {
         running = false
+        // AudioRecord.read() có thể đang chặn; stop recorder trước để đánh thức luồng thu.
+        runCatching { recorder?.stop() }
         val t = thread ?: return
         if (t !== Thread.currentThread()) runCatching { t.join(2_000L) }
+    }
+
+    /** Dùng khi tháo dịch vụ: không đóng PCM queue khi luồng thu vẫn còn sống. */
+    fun stopAndJoinUntilStopped() {
+        running = false
+        runCatching { recorder?.stop() }
+        val t = thread ?: return
+        if (t === Thread.currentThread()) return
+        var interrupted = false
+        while (t.isAlive) {
+            try {
+                t.join()
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun granted() = Build.VERSION.SDK_INT < 23 ||
@@ -74,14 +94,17 @@ class PhoneAudioCapture(
             } else {
                 mode = "system"; onMode("system")
             }
+            recorder = rec
             var blocked = loop(rec, system)
             while (blocked && running) {
                 // âm thanh trong bị game chặn: chuyển sang micro nếu được phép
                 runCatching { rec!!.stop() }; runCatching { rec!!.release() }
                 rec = null
+                recorder = null
                 if (!allowMic) { onMode("none:system"); return }
                 rec = openMic()
                 if (rec == null) { onMode("none:mic"); return }
+                recorder = rec
                 mode = "mic"; onMode("mic-fallback")
                 blocked = loop(rec, false)
             }
@@ -89,6 +112,7 @@ class PhoneAudioCapture(
             // lỗi âm thanh không được làm hỏng phần dịch chữ
         } finally {
             mode = "none"
+            recorder = null
             runCatching { rec?.stop() }
             runCatching { rec?.release() }
         }
