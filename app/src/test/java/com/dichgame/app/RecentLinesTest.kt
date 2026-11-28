@@ -92,6 +92,17 @@ class RecentLinesTest {
         assertEquals(null, s.single().speaker)
     }
 
+    @Test fun sameOriginalAndSpeakerInDifferentLanguagesRemainSeparate() {
+        RecentLines.clear()
+        RecentLines.add("We are ready.", "Chúng ta sẵn sàng.", "Anna", false, 1, "en")
+        RecentLines.add("We are ready.", "Chúng ta đã chuẩn bị.", "Anna", false, 2, "fr")
+
+        val s = RecentLines.snapshot()
+        assertEquals(2, s.size)
+        assertEquals("fr", s[0].lang)
+        assertEquals("en", s[1].lang)
+    }
+
     @Test fun blanksAreIgnoredAndClearWorks() {
         RecentLines.clear()
         RecentLines.add("  ", "x", null, false, 1)
