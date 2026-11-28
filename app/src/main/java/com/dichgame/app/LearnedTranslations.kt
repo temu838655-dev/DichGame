@@ -201,6 +201,11 @@ object LearnedTranslations {
         data(ctx, profile).values.count { it.game.equals(game, ignoreCase = true) }
     }
 
+    /** Manual corrections remain active even when automatic AI learning is disabled. */
+    fun manualCount(ctx: Context, profile: String, game: String): Int = synchronized(lock) {
+        data(ctx, profile).values.count { it.manual && it.game.equals(game, ignoreCase = true) }
+    }
+
     /** Người dùng sửa bản dịch: ưu tiên bản sửa, không cho AI tự ghi đè. */
     fun edit(ctx: Context, profile: String, key: String, corrected: String): Boolean {
         val vi = corrected.trim()
