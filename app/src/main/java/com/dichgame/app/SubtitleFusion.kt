@@ -120,6 +120,20 @@ class SubtitleFusion(
     /** Một câu nhận dạng từ âm thanh (đã qua AsrGuard). */
     fun onAsr(text: String, now: Long): List<Out> {
         prune(now)
+        // ASR không có nhãn người nói. Nếu cùng một phần đầu đang gắn với nhiều
+        // nhân vật khác nhau, không được ghép tùy tiện vào phần tử đầu tiên.
+        val prefixMatches = shown.filter { s ->
+            s.src == Src.OCR && relation(text, s.text) == Rel.A_EXTENDS_B &&
+                isPrefixExtension(s.text, text)
+        }
+        val candidateSpeakers = prefixMatches.map { it.speaker?.trim()?.lowercase(Locale.ROOT) }.distinct()
+        if (candidateSpeakers.size > 1) {
+            if (pending.none { relation(text, it.text) != Rel.NONE }) {
+                pending.add(Pending(text, now + confirmHoldMs))
+            }
+            note("asr_cho_nguoi_noi_mo_ho")
+            return listOf(Out(Kind.HOLD, text, null, Src.ASR, "nhiều người nói có cùng phần đầu; không đoán người nói"))
+        }
         for (s in shown) {
             val r = relation(text, s.text)
             if (r == Rel.NONE) continue
@@ -169,10 +183,20 @@ class SubtitleFusion(
             val p = it.next()
             if (now < p.deadline) continue
             it.remove()
-            val ocr = shown.firstOrNull { s ->
+            val ocrMatches = shown.filter { s ->
                 s.src == Src.OCR && relation(p.text, s.text) == Rel.A_EXTENDS_B &&
                     OcrGuard.key(p.text).startsWith(OcrGuard.key(s.text))
             }
+            val candidateSpeakers = ocrMatches.map { it.speaker?.trim()?.lowercase(Locale.ROOT) }.distinct()
+            // Nếu hết thời gian chờ mà vẫn có nhiều nhân vật phù hợp, hiện câu ASR
+            // không gắn tên thay vì gán nhầm lời thoại cho người đầu tiên trong danh sách.
+            if (candidateSpeakers.size > 1) {
+                shown.add(Seen(p.text, null, Src.ASR, now))
+                note("asr_hien_nguoi_noi_mo_ho")
+                out.add(Out(Kind.SHOW, p.text, null, Src.ASR, "không thể xác định người nói từ OCR"))
+                continue
+            }
+            val ocr = ocrMatches.firstOrNull()
             if (ocr != null) {
                 val fused = fuse(ocr.text, p.text)
                 shown.remove(ocr)
