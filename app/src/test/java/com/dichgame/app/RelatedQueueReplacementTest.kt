@@ -60,4 +60,26 @@ class RelatedQueueReplacementTest {
         assertTrue(subtitleSpeakersMayMatch(null, null))
     }
 
+    @Test fun overflowEvictionRemovesOldestTimestampNotSimplyHead() {
+        val queue = ArrayDeque(listOf("recent-correction", "middle", "oldest"))
+        val times = mapOf("recent-correction" to 9_000L, "middle" to 5_000L, "oldest" to 1_000L)
+
+        assertEquals("oldest", queue.removeOldestBy { times.getValue(it) })
+        assertEquals(listOf("recent-correction", "middle"), queue.toList())
+    }
+
+    @Test fun equalTimestampsEvictFirstOccurrenceDeterministically() {
+        val queue = ArrayDeque(listOf("first", "second", "third"))
+
+        assertEquals("first", queue.removeOldestBy { 100L })
+        assertEquals(listOf("second", "third"), queue.toList())
+    }
+
+    @Test fun removingOldestFromEmptyQueueReturnsNull() {
+        val queue = ArrayDeque<String>()
+
+        assertEquals(null, queue.removeOldestBy { 0L })
+        assertTrue(queue.isEmpty())
+    }
+
 }
