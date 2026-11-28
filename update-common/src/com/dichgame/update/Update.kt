@@ -6,7 +6,7 @@ import org.json.JSONArray
 
 /**
  * Hỏi GitHub xem có bản phát hành mới không. Dùng chung cho app điện thoại và app TV (mỗi app một file APK riêng trong cùng bản phát hành).
- * Mỗi bản phát hành tự động có tên "build-<số>" và số đó chính là số bản dựng ghi trong app (BuildConfig.BUILD_NO).
+ * Release chính thức dùng tag vMAJOR.MINOR.PATCH; build number nội bộ nằm trong metadata để bản cũ vẫn cập nhật được.
  */
 object Update {
     const val REPO = "temu838655-dev/DichGame"
