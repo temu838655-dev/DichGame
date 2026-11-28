@@ -28,7 +28,7 @@ class UpdateTest {
               "draft":false,
               "prerelease":false,
               "html_url":"https://github.com/temu838655-dev/DichGame/releases/tag/v2.1.0",
-              "body":"Sửa lỗi và cải thiện độ ổn định\\n<!-- DICHGAME_BUILD_NO: 2680 -->",
+              "body":"Sửa lỗi và cải thiện độ ổn định\n<!-- DICHGAME_BUILD_NO: 2680 -->",
               "assets":[{
                 "name":"DichGame.apk",
                 "state":"uploaded",
@@ -50,7 +50,7 @@ class UpdateTest {
     @Test fun releaseNotesHideInternalBuildMetadata() {
         assertEquals(
             "Cải thiện nhận dạng giọng nói",
-            Update.cleanNotes("Cải thiện nhận dạng giọng nói\\n<!-- DICHGAME_BUILD_NO: 2680 -->")
+            Update.cleanNotes("Cải thiện nhận dạng giọng nói\n<!-- DICHGAME_BUILD_NO: 2680 -->")
         )
     }
 
