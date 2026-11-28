@@ -82,4 +82,17 @@ class RelatedQueueReplacementTest {
         assertTrue(queue.isEmpty())
     }
 
+    @Test fun staleJobIsSkippedOnlyWhenNewerWorkIsWaiting() {
+        assertTrue(shouldSkipStaleQueuedJob(8_001L, hasNewerJobs = true))
+        assertFalse(shouldSkipStaleQueuedJob(8_001L, hasNewerJobs = false))
+    }
+
+    @Test fun staleJobAtBoundaryIsNotSkipped() {
+        assertFalse(shouldSkipStaleQueuedJob(8_000L, hasNewerJobs = true))
+    }
+
+    @Test fun freshJobIsNeverSkipped() {
+        assertFalse(shouldSkipStaleQueuedJob(1_000L, hasNewerJobs = true))
+    }
+
 }
