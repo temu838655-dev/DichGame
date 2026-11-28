@@ -107,8 +107,10 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
         try {
             aiExecutor.execute {
                 val usable = runCatching {
-                    Ai.enabled(p) || PackStore.memory(ctx, p).size > 0 ||
-                        (game.isNotBlank() && LearnedTranslations.manualCount(ctx, profile, game) > 0) ||
+                    // Nạp bộ nhớ thủ công ở luồng nền trước lần tra cứu đầu tiên trên luồng giao diện.
+                    val hasManualCorrections = game.isNotBlank() &&
+                        LearnedTranslations.manualCount(ctx, profile, game) > 0
+                    hasManualCorrections || Ai.enabled(p) || PackStore.memory(ctx, p).size > 0 ||
                         (p.learnTranslations && game.isNotBlank() && LearnedTranslations.count(ctx, profile, game) > 0)
                 }.getOrDefault(false)
                 main.post {
