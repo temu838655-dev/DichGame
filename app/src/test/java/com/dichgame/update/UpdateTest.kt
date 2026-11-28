@@ -14,6 +14,7 @@ class UpdateTest {
 
     @Test fun semanticVersionReadsInternalBuildMetadata() {
         assertEquals(1820, Update.buildNo("v2.1.0", "DichGame v2.1.0", "<!-- DICHGAME_BUILD_NO: 1820 -->"))
+        assertEquals(1820, Update.buildNo("v2.1.0", "Bản dựng 1820 · DichGame v2.1.0"))
         assertEquals("2.1.0", Update.releaseVersion("v2.1.0"))
         assertNull(Update.buildNo("v2.1.0", "DichGame v2.1.0"))
     }
