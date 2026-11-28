@@ -17,6 +17,14 @@ class AsrGuardTest {
         assertTrue(ok("Where is the key?", lang = "en"))
     }
 
+    @Test fun meaningfulParentheticalDialogueIsNeverStripped() {
+        val result = AsrGuard.check("I (don't) know.", level = 0.2f)
+        assertTrue(result.ok)
+        assertEquals("I (don't) know.", result.text)
+        assertFalse(ok("(gunfire)"))
+        assertEquals("Run!", AsrGuard.check("[Music] Run!", 0.2f).text)
+    }
+
     @Test fun soundTagsAndMusicSymbolsAreDropped() {
         assertFalse(ok("[Music]"))
         assertFalse(ok("(gunfire)"))
