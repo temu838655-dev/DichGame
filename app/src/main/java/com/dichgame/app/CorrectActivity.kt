@@ -7,8 +7,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Toast
 
 /**
- * Sửa bản dịch sai: liệt kê các câu vừa dịch (chỉ nằm trong bộ nhớ), người dùng sửa lại rồi lưu vào gói Việt hoá của game đang chọn.
- * Lần sau gặp đúng câu gốc đó, app dùng bản đã sửa (đứng trước dịch AI và dịch trên máy).
+ * Sửa bản dịch sai: lịch sử gần đây chỉ nằm trong bộ nhớ; bản sửa được lưu bền vững theo game, ngôn ngữ và người nói.
+ * Bản sửa thủ công được ưu tiên trước gói dịch, bộ nhớ AI và dịch trên máy.
  */
 class CorrectActivity : Activity() {
     override fun onCreate(b: Bundle?) {
@@ -19,8 +19,8 @@ class CorrectActivity : Activity() {
         val list = RecentLines.snapshot().take(15)
         screen("Sửa bản dịch") {
             put(Ui.tv(this@CorrectActivity,
-                "Các câu vừa dịch (mới nhất ở trên). Sửa bản dịch rồi bấm Lưu: lần sau gặp đúng câu gốc này, app dùng bản bạn sửa cho hồ sơ \"${p.profile}\". " +
-                    "Danh sách chỉ nằm trong bộ nhớ, mất khi bắt đầu lần dịch mới hoặc tắt app; chỉ câu bạn bấm Lưu mới được ghi lại.", 13f, Ui.SUB), 0, 12)
+                "Các câu vừa dịch (mới nhất ở trên). Bản sửa được lưu riêng theo game, ngôn ngữ nguồn và người nói; chỉ câu bạn bấm Lưu mới được ghi lại. " +
+                    "Lịch sử tạm sẽ mất khi bắt đầu lần dịch mới hoặc tắt app.", 13f, Ui.SUB), 0, 12)
             if (list.isEmpty()) {
                 put(Ui.tv(this@CorrectActivity, "Chưa có câu nào. Bắt đầu dịch, đợi vài câu hiện ra rồi quay lại đây.", 15f, Ui.TEXT), 0, 12)
             }
@@ -44,8 +44,12 @@ class CorrectActivity : Activity() {
                     if (t.isEmpty() || t == e.vi) {
                         Toast.makeText(this@CorrectActivity, "Chưa có gì thay đổi.", Toast.LENGTH_SHORT).show()
                     } else {
-                        PackStore.addLines(this@CorrectActivity, profile, listOf(e.orig to t))
-                        Toast.makeText(this@CorrectActivity, "Đã lưu. Lần sau gặp câu này sẽ dùng bản bạn sửa.", Toast.LENGTH_SHORT).show()
+                        val saved = LearnedTranslations.saveManual(
+                            this@CorrectActivity, profile, game, e.lang, e.speaker, false, e.orig, t)
+                        Toast.makeText(this@CorrectActivity,
+                            if (saved) "Đã lưu bản sửa riêng cho ${e.speaker ?: "người nói chưa xác định"} · ${e.lang.uppercase()}. Bản sửa sẽ được ưu tiên lần sau."
+                            else "Không thể lưu bản sửa. Hãy kiểm tra game đang chọn hoặc dung lượng bộ nhớ dịch.",
+                            if (saved) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                     }
                 }, Ui.lpm(this@CorrectActivity, 8, 0, WRAP_CONTENT))
                 put(c, 0, 10)
