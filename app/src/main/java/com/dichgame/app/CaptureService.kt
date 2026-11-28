@@ -368,7 +368,9 @@ class CaptureService : Service() {
             val w = GameAudioAsrWorker(
                 queue = q,
                 modelDirectory = dir,
-                language = lang,
+                // Game có thể đổi ngôn ngữ giữa phiên; Whisper phải tự nhận diện từng đoạn,
+                // không khóa cứng theo ngôn ngữ tại thời điểm bật dịch.
+                language = "auto",
                 onTranscript = { t -> handler.post { acceptAudioTranscript(t, 0L, 1f) } },
                 onError = { m -> handler.post { android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() } },
                 onTranscriptMeta = { t, ms, rms -> handler.post { acceptAudioTranscript(t, ms, rms) } },
@@ -663,7 +665,9 @@ class CaptureService : Service() {
         if (!running || editing || narrate || syncGameContext()) return
         val now = System.currentTimeMillis()
         stats.inc("asr_nhan")
-        val v = AsrGuard.check(raw, rms, lang)
+        // Whisper chạy đa ngôn ngữ; không lọc theo ngôn ngữ OCR hiện tại vì ASR có thể
+        // vừa nhận ra câu thoại thuộc ngôn ngữ mới.
+        val v = AsrGuard.check(raw, rms, "auto")
         // câu ngắn hay bịa ("yeah", "thank you") mà có âm lượng thì vẫn không đủ căn cứ nếu màn hình không có chữ tương ứng: bỏ
         if (!v.ok || v.ambiguous) { stats.inc("asr_loc"); return }
         rate.add(v.text, speechMs)
