@@ -46,6 +46,10 @@ object Ai {
      * Câu lệnh dịch một câu thoại. [terms] là bảng thuật ngữ (chỉ đưa các từ có trong câu, bắt buộc dùng đúng),
      * [cast] là thẻ nhân vật, [emo] bật dịch theo cảm xúc và tiết tấu (AI mở đầu bằng thẻ [cảm xúc|nhịp]).
      */
+    /** Core fidelity constraints shared by every dialogue translation style. */
+    internal fun dialogueFidelityInstruction(): String =
+        " Bảo toàn chính xác ý nghĩa câu gốc: đặc biệt là phủ định/khẳng định, mệnh lệnh, câu hỏi, điều kiện, nguyên nhân-kết quả, thời điểm và số lượng. Tuyệt đối không tự đảo nghĩa hoặc bỏ từ phủ định. Chỉ sửa lỗi OCR/nhận dạng giọng nói khi ngữ cảnh xác nhận rõ; nếu chưa chắc, không tự đoán hay bịa thêm nội dung. Giữ nguyên tên riêng và thuật ngữ; không thêm chi tiết không có trong câu gốc."
+
     internal fun boundedHistory(history: List<String>, budget: Int = 1200): List<String> {
         var remaining = budget.coerceAtLeast(0)
         val kept = ArrayList<String>()
@@ -69,6 +73,7 @@ object Ai {
         "Bạn dịch phụ đề game từ $srcName sang tiếng Việt." +
             (if (game.isNotEmpty()) " Game / phong cách: $game." else "") +
             " " + p.styleText() +
+            dialogueFidelityInstruction() +
             glossaryLine(terms, p, text) +
             Cast.promptLine(cast, recent.joinToString(" ") + " " + text, speaker = speaker) +
             (if (speaker != null) " Người đang nói câu này: $speaker (giữ đúng giọng và cách xưng hô của người này, không đổi tên)." else "") +
