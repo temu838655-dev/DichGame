@@ -9,13 +9,15 @@ internal fun <T> java.util.ArrayDeque<T>.replaceRelatedPreservingPosition(
     matches: (T) -> Boolean,
 ): Boolean {
     val snapshot = toList()
-    val matching = snapshot.indices.filter { matches(snapshot[it]) }
-    if (matching.isEmpty()) return false
-    val first = matching.first()
+    // Đánh giá mỗi phần tử đúng một lần: predicate có thể tốn chi phí hoặc phụ thuộc trạng thái.
+    val keep = snapshot.map { item -> !matches(item) }
+    val firstMatch = keep.indexOfFirst { shouldKeep -> !shouldKeep }
+    if (firstMatch < 0) return false
+
     clear()
     snapshot.forEachIndexed { index, item ->
-        if (index == first) addLast(replacement)
-        if (!matches(item)) addLast(item)
+        if (index == firstMatch) addLast(replacement)
+        if (keep[index]) addLast(item)
     }
     return true
 }
