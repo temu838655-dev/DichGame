@@ -701,7 +701,8 @@ class CaptureService : Service() {
         if (replace) {
             // Bản đầy đủ hơn phải thay đúng vị trí câu cũ trong hàng đợi.
             // Nếu chỉ xóa câu cũ rồi addLast(), thứ tự có thể thành B, A-mới thay vì A-mới, B.
-            val inserted = jobs.replaceRelatedPreservingPosition(incoming) { queued ->
+            val queuedReplacement = Job(lines, lines[0].src, ms, false, seenAt)
+            val inserted = jobs.replaceRelatedPreservingPosition(queuedReplacement) { queued ->
                 queued.lines.any { a -> lines.any { b ->
                     fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
                 } }
