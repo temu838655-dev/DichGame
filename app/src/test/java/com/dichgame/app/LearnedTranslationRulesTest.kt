@@ -43,7 +43,7 @@ class LearnedTranslationRulesTest {
         assertFalse(LearnedTranslationRules.canSaveManual("   ", "Bản dịch"))
         assertFalse(LearnedTranslationRules.canSaveManual("Hello", "   "))
         assertFalse(LearnedTranslationRules.canSaveManual("Hello", "x".repeat(1401)))
-        assertFalse(LearnedTranslationRules.canSaveManual("Hello\\u0000there", "Xin chào"))
+        assertFalse(LearnedTranslationRules.canSaveManual("Hello\u0000there", "Xin chào"))
     }
 
     @Test fun evictionPreservesAllManualCorrections() {
