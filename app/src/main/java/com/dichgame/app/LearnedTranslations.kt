@@ -154,12 +154,14 @@ object LearnedTranslations {
      * bản sửa được phép ngắn vì người dùng đã chủ động xác nhận nội dung.
      */
     fun saveManual(ctx: Context, profile: String, game: String, lang: String, speaker: String?,
-                   ui: Boolean, source: String, corrected: String): Boolean {
+                   ui: Boolean, source: String, corrected: String,
+                   onComplete: ((Boolean) -> Unit)? = null): Boolean {
         val original = source.trim()
         val vi = corrected.trim()
         if (game.isBlank() || !LearnedTranslationRules.canSaveManual(original, vi)) return false
-        synchronized(lock) {
-            val map = data(ctx, profile)
+        val app = ctx.applicationContext
+        val snapshot = synchronized(lock) {
+            val map = data(app, profile)
             if (profile in readOnly) return false
             val key = LearnedTranslationRules.key(game, lang, speaker, ui, original)
             if (!map.containsKey(key) && map.size >= LIMIT) {
@@ -168,8 +170,40 @@ object LearnedTranslations {
             }
             map.remove(key)
             map[key] = Entry(key, game, original, vi, true)
-            schedule(ctx, profile)
-            return true
+            json(map.values)
+        }
+        // A user-confirmed correction is flushed immediately on the single I/O
+        // executor; do not report durable success while it is only in memory.
+        return try {
+            writer.execute {
+                val target = AtomicFile(file(app, profile))
+                target.baseFile.parentFile?.mkdirs()
+                var stream: java.io.FileOutputStream? = null
+                val saved = try {
+                    stream = target.startWrite()
+                    stream.write(snapshot.toByteArray(Charsets.UTF_8))
+                    target.finishWrite(stream)
+                    synchronized(lock) {
+                        writeFailures.remove(profile)
+                        pending.remove(profile)
+                    }
+                    true
+                } catch (e: Exception) {
+                    if (stream != null) runCatching { target.failWrite(stream) }
+                    android.util.Log.w("DG_LEARN", "Could not persist manual correction", e)
+                    synchronized(lock) {
+                        val failures = (writeFailures[profile] ?: 0) + 1
+                        writeFailures[profile] = failures
+                        if (failures <= 3) schedule(app, profile)
+                    }
+                    false
+                }
+                onComplete?.invoke(saved)
+            }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            schedule(app, profile)
+            false
         }
     }
 
