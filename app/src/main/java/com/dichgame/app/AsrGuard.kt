@@ -36,7 +36,7 @@ object AsrGuard {
 
     // Only remove known non-verbal labels. Arbitrary parentheses/brackets may contain real dialogue (including negation).
     private val TAG = Regex(
-        """(?:\\[(?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\\]|\\((?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\\)|【(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)】|（(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)）|\\*(?:sighs?|laughing|laughter|gasps?|inaudible)\\*|[♪♫♬]+)""",
+        """(?:\[(?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\]|\((?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\)|【(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)】|（(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)）|\*(?:sighs?|laughing|laughter|gasps?|inaudible)\*|[♪♫♬]+)""",
         RegexOption.IGNORE_CASE
     )
     private val SENTENCE = Regex("(?<=[.!?。！？…])\\s+")
