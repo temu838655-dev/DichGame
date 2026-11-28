@@ -114,6 +114,8 @@ class CaptureService : Service() {
     private var activeGameContext = ""
     private var langTrack: LangSwitchTracker? = null
     private var pendingLang: String? = null
+    /** Chỉ lần nạp ngôn ngữ mới nhất của game hiện tại mới được quyền thay bộ dịch. */
+    private val langSwitchEpoch = TranslationCallbackEpoch()
     private val retired = ArrayList<TextTranslator>()
     private val rate = SubtitlePacer.SpeechRate()
     private val stats = SessionStats.live
@@ -170,6 +172,9 @@ class CaptureService : Service() {
         val context = gameContext(p)
         if (context == activeGameContext) return false
         activeGameContext = context
+        // Hủy mọi lần nạp ngôn ngữ đang chạy của game trước.
+        langSwitchEpoch.invalidate()
+        pendingLang = null
         speakers = SpeakerBook(PackStore.cast(p).map { it.name } + p.detectedSpeakers())
         translationEpoch.invalidate()
         translating = false
@@ -851,13 +856,20 @@ class CaptureService : Service() {
             LangDetect.scriptOfLang(newLang) == 'L' && LangDetect.scriptOfLang(lang) == 'L'
         if (!ok) { langTrack?.current = lang; return }
         pendingLang = newLang
+        val token = langSwitchEpoch.begin()
         val t2 = TextTranslator(this, Prefs(this), newLang)
         t2.prepare { done ->
+            // Có thể người chơi đã đổi game hoặc phát hiện thêm một ngôn ngữ mới
+            // trong lúc bộ dịch này đang tải. Tuyệt đối không cho callback cũ thay bộ mới.
+            if (!langSwitchEpoch.isCurrent(token) || !running) {
+                runCatching { t2.close() }
+                return@prepare
+            }
             pendingLang = null
-            if (!running || !done) {
+            if (!done) {
                 runCatching { t2.close() }
                 langTrack?.current = lang
-                if (running) stats.inc("doi_ngon_ngu_loi")
+                stats.inc("doi_ngon_ngu_loi")
                 return@prepare
             }
             // bộ cũ có thể còn đang dịch dở một câu: đóng muộn để câu đó vẫn ra kết quả
