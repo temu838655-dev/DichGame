@@ -28,3 +28,28 @@ internal fun <T> java.util.ArrayDeque<T>.replaceRelatedPreservingPosition(
  */
 internal fun subtitleSpeakersMayMatch(first: String?, second: String?): Boolean =
     first.isNullOrBlank() || second.isNullOrBlank() || first.equals(second, ignoreCase = true)
+
+/**
+ * Bỏ phần tử có mốc thời gian cũ nhất. Nếu trùng mốc, giữ nguyên quy tắc
+ * chọn phần tử xuất hiện trước trong hàng đợi để kết quả luôn xác định.
+ */
+internal fun <T> java.util.ArrayDeque<T>.removeOldestBy(timestamp: (T) -> Long): T? {
+    val snapshot = toList()
+    if (snapshot.isEmpty()) return null
+
+    var oldestIndex = 0
+    var oldestTime = timestamp(snapshot[0])
+    for (index in 1 until snapshot.size) {
+        val candidateTime = timestamp(snapshot[index])
+        if (candidateTime < oldestTime) {
+            oldestTime = candidateTime
+            oldestIndex = index
+        }
+    }
+
+    clear()
+    snapshot.forEachIndexed { index, item ->
+        if (index != oldestIndex) addLast(item)
+    }
+    return snapshot[oldestIndex]
+}
