@@ -356,6 +356,9 @@ class CaptureService : Service() {
 
     /** Nghe âm thanh game trên điện thoại: thu PCM -> VAD + Whisper offline -> bộ hợp nhất. Lỗi gì cũng chỉ báo và vẫn dịch bằng chữ. */
     private fun startPhoneAudio(micFgs: Boolean) {
+        var createdQueue: GameAudioPcmQueue? = null
+        var createdWorker: GameAudioAsrWorker? = null
+        var createdCapture: PhoneAudioCapture? = null
         val dir = java.io.File(filesDir, "whisper-tiny")
         if (!WhisperTinyModelInstaller(dir).isInstalled()) {
             android.widget.Toast.makeText(this, "Chưa tải mô hình nhận dạng giọng nói (Cài đặt › Nhận dạng lời thoại bằng âm thanh). Đang dịch chỉ bằng chữ trên màn hình.", android.widget.Toast.LENGTH_LONG).show()
@@ -364,6 +367,7 @@ class CaptureService : Service() {
         }
         try {
             val q = GameAudioPcmQueue()
+            createdQueue = q
             audioQueue = q
             val w = GameAudioAsrWorker(
                 queue = q,
@@ -376,14 +380,33 @@ class CaptureService : Service() {
                 onError = { m -> handler.post { android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() } },
                 onTranscriptMeta = { t, ms, rms -> handler.post { acceptAudioTranscript(t, ms, rms) } },
             )
+            createdWorker = w
             audioWorker = w
             w.start()
             // micro chỉ dùng được ngầm khi dịch vụ nền khai báo loại microphone; nếu không thì coi như không cho dùng micro
             val allowMic = Prefs(this).phoneAudioMic && micFgs
             val cap = PhoneAudioCapture(this, projection, q, allowMic) { mode -> handler.post { announceAudioMode(mode) } }
+            createdCapture = cap
             phoneAudio = cap
             cap.start()
         } catch (e: Throwable) {
+            // Nếu khởi tạo thất bại giữa chừng, không để worker/AudioRecord chạy nền
+            // hoặc tiếp tục ghi vào một queue không còn consumer.
+            val failedCapture = createdCapture
+            val failedWorker = createdWorker
+            val failedQueue = createdQueue
+            if (phoneAudio === failedCapture) phoneAudio = null
+            if (audioWorker === failedWorker) audioWorker = null
+            if (audioQueue === failedQueue) audioQueue = null
+            if (failedCapture != null || failedWorker != null || failedQueue != null) {
+                runCatching {
+                    Thread {
+                        runCatching { failedCapture?.stop() }
+                        runCatching { failedWorker?.stopAndJoinUntilStopped() }
+                        runCatching { failedQueue?.close() }
+                    }.apply { isDaemon = true; start() }
+                }
+            }
             android.widget.Toast.makeText(this, "Không bật được nghe âm thanh game: ${e.message ?: e.javaClass.simpleName}. Vẫn dịch bằng chữ trên màn hình.", android.widget.Toast.LENGTH_LONG).show()
             stats.inc("nguon_khong")
         }
