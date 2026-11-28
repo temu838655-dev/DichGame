@@ -401,7 +401,7 @@ class CaptureService : Service() {
             if (failedCapture != null || failedWorker != null || failedQueue != null) {
                 runCatching {
                     Thread {
-                        runCatching { failedCapture?.stop() }
+                        runCatching { failedCapture?.stopAndJoinUntilStopped() }
                         runCatching { failedWorker?.stopAndJoinUntilStopped() }
                         runCatching { failedQueue?.close() }
                     }.apply { isDaemon = true; start() }
@@ -1618,7 +1618,7 @@ class CaptureService : Service() {
         phoneAudio = null; audioWorker = null; audioQueue = null
         if (cap != null || wk != null || aq != null) {
             Thread {
-                runCatching { cap?.stop() }
+                runCatching { cap?.stopAndJoinUntilStopped() }
                 runCatching { wk?.stopAndJoinUntilStopped() }
                 runCatching { aq?.close() }
             }.start()
