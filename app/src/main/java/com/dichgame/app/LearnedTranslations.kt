@@ -138,6 +138,31 @@ object LearnedTranslations {
         data(ctx, profile)[LearnedTranslationRules.key(game, lang, speaker, ui, source)]
     }
 
+    /**
+     * Lưu bản sửa trực tiếp từ người chơi. Khóa giữ riêng game, ngôn ngữ và người nói;
+     * bản sửa được phép ngắn vì người dùng đã chủ động xác nhận nội dung.
+     */
+    fun saveManual(ctx: Context, profile: String, game: String, lang: String, speaker: String?,
+                   ui: Boolean, source: String, corrected: String): Boolean {
+        val original = source.trim()
+        val vi = corrected.trim()
+        if (game.isBlank() || original.isEmpty() || original.length > 2000 ||
+            vi.isEmpty() || vi.length > 1400 || original.contains('\\u0000') || vi.contains('\\u0000')) return false
+        synchronized(lock) {
+            val map = data(ctx, profile)
+            if (profile in readOnly) return false
+            val key = LearnedTranslationRules.key(game, lang, speaker, ui, original)
+            if (!map.containsKey(key) && map.size >= LIMIT) {
+                val victim = LearnedTranslationRules.evictionKey(map.values.map { it.key to it.manual }) ?: return false
+                map.remove(victim)
+            }
+            map.remove(key)
+            map[key] = Entry(key, game, original, vi, true)
+            schedule(ctx, profile)
+            return true
+        }
+    }
+
     /** Ghi một câu AI đã được TranslationGuard đánh giá OK, không ghi đè bản sửa tay. */
     fun remember(ctx: Context, profile: String, game: String, lang: String, speaker: String?,
                  ui: Boolean, source: String, vi: String) {
