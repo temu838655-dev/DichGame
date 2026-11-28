@@ -228,9 +228,20 @@ jobs:
           echo "Hai APK hợp lệ, cùng chứng thư ký SHA-256: $PHONE_CERT" >> "$GITHUB_STEP_SUMMARY"
           if [ "$IS_PUBLIC_RELEASE" = "true" ]; then
             # Chọn build-N lớn nhất theo số, không phụ thuộc thứ tự thời gian trả về từ GitHub.
-            LATEST_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
-              --jq '[.[].tagName | select(test("^build-[0-9]+$"))] | sort_by(sub("^build-"; "") | tonumber) | last // empty')"
+            # Release list is newest-first; accept legacy build-N and semantic-version tags.
+            LATEST_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,isPrerelease \
+              --jq '[.[] | select(.isDraft == false and .isPrerelease == false)] | first.tagName // empty')"
             if [ -n "$LATEST_TAG" ]; then
+              if [[ "$LATEST_TAG" =~ ^build-([0-9]+)$ ]]; then
+                PREVIOUS_BUILD_NO="${BASH_REMATCH[1]}"
+              else
+                PREVIOUS_BODY="$(gh release view "$LATEST_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+                PREVIOUS_BUILD_NO="$(printf '%s\n' "$PREVIOUS_BODY" | sed -n 's/.*<!-- DICHGAME_BUILD_NO: \([0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+              fi
+              if [ -z "$PREVIOUS_BUILD_NO" ]; then
+                echo "::error::Release trước $LATEST_TAG không có metadata build nội bộ; dừng để tránh tạo bản cập nhật không tương thích."
+                exit 1
+              fi
               PREVIOUS_BUILD_NO="${LATEST_TAG#build-}"
               if [ "$GITHUB_RUN_NUMBER" -le "$PREVIOUS_BUILD_NO" ]; then
                 echo "::error::Số bản dựng mới ($GITHUB_RUN_NUMBER) không cao hơn Release hiện tại ($LATEST_TAG). Dừng phát hành."
@@ -284,7 +295,7 @@ jobs:
                 echo "Chứng thư ký SHA-256 không đổi cho cả hai APK."
               } >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "::warning::Chưa có bản build-* trước đó để đối chiếu chứng thư/versionCode."
+              echo "::warning::Chưa có Release trước đó để đối chiếu chứng thư/versionCode."
             fi
           fi
 
@@ -308,6 +319,7 @@ jobs:
             git log -1 --format=%B "$GITHUB_SHA" | grep -v -E '^(Co-Authored-By|Claude-Session):' > "$RUNNER_TEMP/notes.md" || true
           fi
           echo "--- ($n commit) ghi chú:"; cat "$RUNNER_TEMP/notes.md"
+          printf '\n<!-- DICHGAME_BUILD_NO: %s -->\n' "$GITHUB_RUN_NUMBER" >> "$RUNNER_TEMP/notes.md"
 
       # Chỉ tag SemVer tạo Release công khai. Metadata build number nằm trong HTML comment để app cũ vẫn tự cập nhật.
       - name: Tạo bản phát hành chính thức (Releases)
