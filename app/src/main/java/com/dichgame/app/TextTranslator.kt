@@ -17,6 +17,8 @@ import com.google.mlkit.nl.translate.TranslatorOptions
  */
 class TextTranslator(private val ctx: Context, private val p: Prefs, private val lang: String) {
     private val main = Handler(Looper.getMainLooper())
+    /** Ngôn ngữ nguồn gắn với chính bộ dịch này, kể cả khi bộ dịch cũ đang hoàn tất câu cuối. */
+    val sourceLanguage: String get() = lang
     private val history = ArrayList<String>()
     // Một instance có thể sống qua thao tác chọn game ở Kho game. Không cho cache
     // hoặc ngữ cảnh của game cũ đi vào lời nhắc của game mới.
@@ -182,22 +184,30 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
             history.add(if (speaker != null) "$speaker: $text" else text)
             while (history.size > 10) history.removeAt(0)
         }
-        // gói Việt hoá (file đã nhập, bản người dùng sửa) đứng trước mọi thứ, kể cả bộ nhớ đệm: bản vừa sửa phải có hiệu lực ngay
+        // Bản sửa do người chơi xác nhận là ưu tiên cao nhất và luôn hoạt động,
+        // kể cả khi người dùng tắt tính năng tự ghi nhớ bản dịch AI.
+        val savedTranslation = LearnedTranslations.lookup(ctx, profile, game, lang, speaker, ui, text)
+        savedTranslation?.takeIf { it.manual }?.let { saved ->
+            st.inc("dich_nho")
+            val cast = PackStore.cast(p)
+            val pace = if (ui) null else
+                (Cast.byName(speaker, cast) ?: Cast.speakerOf(text, cast))?.pace
+            val delivery = if (p.emoTr && !ui) Emo.detect(text, saved.vi, pace) else null
+            emit(Tr(saved.vi, delivery, false, "nho"))
+            return
+        }
+
+        // Gói Việt hóa nhập vào vẫn được ưu tiên hơn bộ nhớ AI tự động.
         val packHit = PackStore.memory(ctx, p).lookupEx(text)
-        // Bản Việt hóa khớp đúng luôn đứng đầu. Với kết quả khớp mờ,
-        // ưu tiên bộ nhớ AI khớp chính xác của chính game để tránh câu tương tự bị lẫn.
         if (packHit != null && !packHit.fuzzy &&
             (lang == "vi" || TranslationGuard.check(text, packHit.vi, sourceLang = lang).level != TranslationGuard.Level.REJECT) &&
             (!ui || UiText.samePlaceholders(text, packHit.vi))) {
             st.inc("dich_goi")
             emit(Tr(packHit.vi, null, false, "goi")); return
         }
-        // Gói Việt hóa do người dùng nhập có ưu tiên cao nhất; tiếp theo là bản dịch đã
-        // lưu lâu dài trên máy. Khớp đúng nguồn + ngôn ngữ + người nói, không khớp mờ.
+        // Bản dịch AI đã nhớ chỉ dùng khi bật tính năng; khớp chính xác cả người nói/ngôn ngữ/game.
         if (p.learnTranslations) {
-            LearnedTranslations.lookup(ctx, profile, game, lang, speaker, ui, text)?.takeIf {
-                it.manual || TranslationGuard.check(text, it.vi, sourceLang = lang).ok
-            }?.let { saved ->
+            savedTranslation?.takeIf { TranslationGuard.check(text, it.vi, sourceLang = lang).ok }?.let { saved ->
                 st.inc("dich_nho")
                 val cast = PackStore.cast(p)
                 val pace = if (ui) null else
