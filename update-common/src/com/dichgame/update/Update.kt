@@ -16,14 +16,21 @@ object Update {
     @Volatile var testApi: String? = null
 
     /** [no] số bản dựng, [apk] đường dẫn tải file APK, [size] dung lượng (byte, -1 nếu chưa biết), [notes] ghi chú "có gì mới". */
-    class Info(val no: Int, val page: String, val apk: String, val size: Long, val notes: String, val sha256: String? = null)
+    class Info(val no: Int, val version: String, val page: String, val apk: String, val size: Long, val notes: String, val sha256: String? = null)
 
     private val TAG = Regex("^build-(\\d+)$")
     private val NAME = Regex("^Bản dựng (\\d+)")
+    private val BUILD_META = Regex("(?m)^<!-- DICHGAME_BUILD_NO: (\\d+) -->\\s*$")
+    private val SEMVER = Regex("^v(\\d+\\.\\d+\\.\\d+)$")
 
     /** Số bản dựng của một bản phát hành: lấy từ tag build-N, hoặc từ tên "Bản dựng N" (bản phát hành gắn tag v*). */
-    internal fun buildNo(tag: String, name: String): Int? =
-        TAG.find(tag)?.groupValues?.get(1)?.toIntOrNull() ?: NAME.find(name)?.groupValues?.get(1)?.toIntOrNull()
+    internal fun buildNo(tag: String, name: String, body: String = ""): Int? =
+        TAG.find(tag)?.groupValues?.get(1)?.toIntOrNull()
+            ?: BUILD_META.find(body)?.groupValues?.get(1)?.toIntOrNull()
+            ?: NAME.find(name)?.groupValues?.get(1)?.toIntOrNull()
+
+    internal fun releaseVersion(tag: String): String =
+        SEMVER.find(tag)?.groupValues?.get(1) ?: "Phiên bản mới"
 
     /**
      * Đọc danh sách bản phát hành của GitHub, trả về bản có số lớn nhất mà đã có file [assetName]
@@ -35,7 +42,9 @@ object Update {
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
             if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
-            val n = buildNo(r.optString("tag_name"), r.optString("name")) ?: continue
+            val tag = r.optString("tag_name")
+            val body = r.optString("body")
+            val n = buildNo(tag, r.optString("name"), body) ?: continue
             val cur = best
             if (cur != null && n <= cur.no) continue
             val assets = r.optJSONArray("assets") ?: continue
@@ -51,7 +60,7 @@ object Update {
                 }
             }
             if (url == null) continue
-            best = Info(n, r.optString("html_url"), url, size, cleanNotes(r.optString("body")), sha256)
+            best = Info(n, releaseVersion(tag), r.optString("html_url"), url, size, cleanNotes(body), sha256)
         }
         return best
     }
@@ -129,7 +138,7 @@ object Update {
             c.setRequestProperty("User-Agent", "DichGame-updater")
             val loc = c.getHeaderField("Location") ?: return null
             val n = TAG.find(loc.substringAfterLast("/tag/"))?.groupValues?.get(1)?.toIntOrNull() ?: return null
-            return Info(n, "https://github.com/$REPO/releases/tag/build-$n",
+            return Info(n, "Phiên bản mới", "https://github.com/$REPO/releases/tag/build-$n",
                 "https://github.com/$REPO/releases/download/build-$n/$assetName", -1L, "")
         } finally {
             c.disconnect()
