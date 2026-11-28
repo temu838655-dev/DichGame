@@ -65,6 +65,22 @@ class RecentLinesTest {
         assertEquals("Anna", s[2].speaker)
     }
 
+
+    @Test fun knownSpeakerCorrectionDoesNotEraseAmbiguousUnknownEntry() {
+        RecentLines.clear()
+        RecentLines.add("We are not leaving.", "Chúng ta không đi.", "Anna", false, 1)
+        RecentLines.add("We are not leaving.", "Chúng ta sẽ ở lại.", "Ben", false, 2)
+        RecentLines.add("We are not leaving.", "Không ai rời đi.", null, false, 3)
+        RecentLines.add("We are not leaving.", "Anna: Chúng ta sẽ không đi.", "Anna", false, 4)
+
+        val s = RecentLines.snapshot()
+        assertEquals(3, s.size)
+        assertEquals("Anna: Chúng ta sẽ không đi.", s[0].vi)
+        assertEquals("Anna", s[0].speaker)
+        assertEquals(null, s[1].speaker)
+        assertEquals("Ben", s[2].speaker)
+    }
+
     @Test fun unknownSpeakerCanRefreshSingleUnambiguousEntry() {
         RecentLines.clear()
         RecentLines.add("Keep moving.", "Tiếp tục di chuyển.", "Anna", true, 1)
