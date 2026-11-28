@@ -189,14 +189,18 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
         }
         // Bản sửa do người chơi xác nhận là ưu tiên cao nhất và luôn hoạt động,
         // kể cả khi người dùng tắt tính năng tự ghi nhớ bản dịch AI.
-        val savedTranslation = LearnedTranslations.lookup(ctx, profile, game, lang, speaker, ui, text)
-        savedTranslation?.takeIf { it.manual }?.let { saved ->
-            st.inc("dich_nho")
+        fun manualResult(entry: LearnedTranslations.Entry?): Tr? {
+            val saved = entry?.takeIf { it.manual } ?: return null
             val cast = PackStore.cast(p)
             val pace = if (ui) null else
                 (Cast.byName(speaker, cast) ?: Cast.speakerOf(text, cast))?.pace
             val delivery = if (p.emoTr && !ui) Emo.detect(text, saved.vi, pace) else null
-            emit(Tr(saved.vi, delivery, false, "nho"))
+            return Tr(saved.vi, delivery, false, "nho")
+        }
+        val savedTranslation = LearnedTranslations.lookup(ctx, profile, game, lang, speaker, ui, text)
+        manualResult(savedTranslation)?.let { result ->
+            st.inc("dich_nho")
+            emit(result)
             return
         }
 
@@ -228,6 +232,14 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
         val aiOn = Ai.enabled(p)
         fun finish(t: Tr) {
             if (!stillCurrent()) return
+            // Người chơi có thể sửa câu trong lúc AI/ML Kit đang dịch. Kiểm tra lại
+            // ngay trước khi phát để kết quả cũ không ghi đè bản sửa vừa lưu.
+            val latestManual = LearnedTranslations.lookup(ctx, profile, game, lang, speaker, ui, text)
+            manualResult(latestManual)?.let { result ->
+                st.inc("dich_nho")
+                emit(result)
+                return
+            }
             // Chỉ tự lưu bản Gemini/CloudAPI chắc chắn đạt TranslationGuard.OK.
             // Không ghi bản dịch máy dự phòng hoặc bản dịch AI bị nghi ngờ.
             val saved = p.learnTranslations && t.via == "ai" && !t.uncertain &&
