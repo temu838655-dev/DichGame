@@ -6,11 +6,11 @@ import org.junit.Test
 
 class TranslationWatchdogPolicyTest {
     @Test fun requestIsNotExpiredBeforeFullWindow() {
-        assertFalse(TranslationWatchdogPolicy.isExpired(10_000L, 79_999L))
+        assertFalse(TranslationWatchdogPolicy.isExpired(10_000L, 104_999L))
     }
 
     @Test fun requestExpiresAtExactBoundary() {
-        assertTrue(TranslationWatchdogPolicy.isExpired(10_000L, 80_000L))
+        assertTrue(TranslationWatchdogPolicy.isExpired(10_000L, 105_000L))
     }
 
     @Test fun elapsedClockMovingBackwardsDoesNotExpireRequest() {
