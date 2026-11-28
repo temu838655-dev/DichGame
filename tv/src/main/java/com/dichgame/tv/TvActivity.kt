@@ -139,7 +139,7 @@ class TvActivity : Activity() {
             if (first) updBtn.requestFocus()
         }
         when (s) {
-            is S.Available -> show("⬆ Có bản mới (bản dựng ${s.info.no}): bấm OK để cập nhật ngay trong app") { Updater.start(s.info) }
+            is S.Available -> show("⬆ Có phiên bản mới ${s.info.version}: bấm OK để cập nhật ngay trong app") { Updater.start(s.info) }
             is S.Downloading -> {
                 val pct = if (s.total > 0) " ${(s.done * 100 / s.total).toInt()}%" else ""
                 show("Đang tải bản mới$pct… (bấm OK để hủy)") { Updater.cancel() }
