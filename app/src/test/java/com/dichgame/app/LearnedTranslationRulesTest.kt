@@ -38,6 +38,14 @@ class LearnedTranslationRulesTest {
             "We need to get out of here!", ""))
     }
 
+    @Test fun manualCorrectionAllowsShortLinesButRejectsEmptyOrOversizedValues() {
+        assertTrue(LearnedTranslationRules.canSaveManual("Yes.", "Vâng."))
+        assertFalse(LearnedTranslationRules.canSaveManual("   ", "Bản dịch"))
+        assertFalse(LearnedTranslationRules.canSaveManual("Hello", "   "))
+        assertFalse(LearnedTranslationRules.canSaveManual("Hello", "x".repeat(1401)))
+        assertFalse(LearnedTranslationRules.canSaveManual("Hello\\u0000there", "Xin chào"))
+    }
+
     @Test fun evictionPreservesAllManualCorrections() {
         assertEquals("auto1", LearnedTranslationRules.evictionKey(listOf("manual" to true, "auto1" to false, "auto2" to false)))
         assertEquals(null, LearnedTranslationRules.evictionKey(listOf("manual1" to true, "manual2" to true)))
