@@ -237,6 +237,10 @@ jobs:
               else
                 PREVIOUS_BODY="$(gh release view "$LATEST_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
                 PREVIOUS_BUILD_NO="$(printf '%s\n' "$PREVIOUS_BODY" | sed -n 's/.*<!-- DICHGAME_BUILD_NO: \([0-9][0-9]*\) -->.*/\1/p' | head -n1)"
+                if [ -z "$PREVIOUS_BUILD_NO" ]; then
+                  PREVIOUS_NAME="$(gh release view "$LATEST_TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name)"
+                  PREVIOUS_BUILD_NO="$(printf '%s\n' "$PREVIOUS_NAME" | sed -n 's/^Bản dựng \([0-9][0-9]*\).*/\1/p' | head -n1)"
+                fi
               fi
               if [ -z "$PREVIOUS_BUILD_NO" ]; then
                 echo "::error::Release trước $LATEST_TAG không có metadata build nội bộ; dừng để tránh tạo bản cập nhật không tương thích."
