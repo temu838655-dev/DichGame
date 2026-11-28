@@ -93,7 +93,7 @@ class CaptureService : Service() {
     private class Line(val speaker: String?, val text: String, val nameLike: Boolean, val src: Src)
     /** Một việc dịch: một hoặc vài câu hiện cùng lúc (nhiều người nói trên cùng một khung hình). */
     private class Job(val lines: List<Line>, val src: Src, val speechMs: Long, val replace: Boolean, val seenAt: Long)
-    private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean, val sourceLang: String)
+    private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean, val sourceLang: String = "en")
     private class Payload(val cards: List<Card>, val seenAt: Long)
     /** Các câu đã qua bộ hợp nhất, chờ dịch (mỗi lúc chỉ dịch một việc để giữ đúng thứ tự). */
     private val jobs = java.util.ArrayDeque<Job>()
