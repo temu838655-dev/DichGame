@@ -742,7 +742,7 @@ class CaptureService : Service() {
             val candidate = jobs.pollFirst() ?: return
             // Nếu đã quá trễ và còn câu mới hơn, bỏ trước khi tốn thêm một lượt gọi AI.
             // Giữ lại job cuối cùng khi không có câu mới chờ, tránh bỏ mất câu thoại duy nhất.
-            if (jobs.isNotEmpty() && now - candidate.seenAt > 8_000L) {
+            if (shouldSkipStaleQueuedJob(now - candidate.seenAt, jobs.isNotEmpty())) {
                 stats.inc("hang_day")
                 continue
             }
