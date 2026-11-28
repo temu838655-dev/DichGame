@@ -108,6 +108,7 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
             aiExecutor.execute {
                 val usable = runCatching {
                     Ai.enabled(p) || PackStore.memory(ctx, p).size > 0 ||
+                        (game.isNotBlank() && LearnedTranslations.manualCount(ctx, profile, game) > 0) ||
                         (p.learnTranslations && game.isNotBlank() && LearnedTranslations.count(ctx, profile, game) > 0)
                 }.getOrDefault(false)
                 main.post {
