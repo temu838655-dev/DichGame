@@ -148,8 +148,8 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
         terms.all + cast.flatMap { c -> c.names.map { it to it } }
 
     /**
-     * Dịch một câu thoại, kèm tên người nói nếu biết. Thứ tự: (0) bộ nhớ đệm các câu vừa dịch; (1) bộ nhớ câu thoại Việt hoá chuẩn;
-     * (2) AI nếu đã bật, kèm thuật ngữ, thẻ nhân vật, người nói và chỉ dẫn cảm xúc; (3) dịch trên máy, vẫn ép đúng thuật ngữ.
+     * Dịch một câu thoại, kèm tên người nói nếu biết. Bản sửa thủ công được tra trước; tiếp theo là gói Việt hóa,
+     * bộ nhớ AI đã học, cache, AI (nếu bật) và cuối cùng là dịch trên máy; mọi nhánh đều giữ kiểm tra thuật ngữ.
      * Mọi bản dịch AI đều qua [TranslationGuard]: bị loại thì hỏi lại AI một lần với lời nhắc nghiêm hơn, vẫn hỏng thì dùng dịch trên máy.
      */
     fun translateFull(text: String, speaker: String?, done: (Tr) -> Unit) = translateFull(text, speaker, false, done)
