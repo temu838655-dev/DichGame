@@ -55,7 +55,7 @@ object UpdateUi {
             is S.UpToDate -> {
                 if (s.dev) {
                     title("Bản tự build")
-                    text("Bản này do bạn tự build nên không có số bản dựng để so sánh. Bản mới nhất trên GitHub là bản dựng ${s.latest}.")
+                    text("Đây là bản tự build. Hãy cài bản chính thức để nhận cập nhật tự động trong ứng dụng.")
                 } else {
                     title("Bạn đang dùng bản mới nhất")
                     text("Phiên bản $cur đã là bản chính thức mới nhất.")
