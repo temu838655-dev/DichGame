@@ -37,14 +37,14 @@ object UpdateUi {
 
     private fun draw(a: Activity, body: LinearLayout, d: Dialog, s: S) {
         body.removeAllViews()
-        val cur = Updater.installedBuild
+        val cur = try { a.packageManager.getPackageInfo(a.packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
         fun title(t: String) = body.addView(Ui.tv(a, t, 24f, Ui.TEXT, true))
         fun text(t: String, c: Int = Ui.SUB, top: Int = 8) = body.addView(Ui.tv(a, t, 14.5f, c), Ui.lpm(a, top, 0))
         fun btn(label: String, primary: Boolean, click: () -> Unit) = body.addView(Ui.button(a, label, primary) { click() }, Ui.lpm(a, 12, 0))
         when (s) {
             is S.Idle -> {
                 title("Cập nhật")
-                text("Bản đang dùng: bản dựng $cur.")
+                text("Phiên bản đang dùng: $cur.")
                 btn("Kiểm tra bản mới", true) { Updater.check(true) }
                 btn("Đóng", false) { d.dismiss() }
             }
@@ -58,14 +58,14 @@ object UpdateUi {
                     text("Bản này do bạn tự build nên không có số bản dựng để so sánh. Bản mới nhất trên GitHub là bản dựng ${s.latest}.")
                 } else {
                     title("Bạn đang dùng bản mới nhất")
-                    text("Bản dựng $cur" + if (s.latest > 0) " (bản mới nhất trên GitHub: ${s.latest})." else ".")
+                    text("Phiên bản $cur đã là bản chính thức mới nhất.")
                 }
                 btn("Đóng", false) { d.dismiss() }
             }
             is S.Available -> {
                 title("Có bản mới")
                 val size = if (s.info.size > 0) " · " + mb(s.info.size) else ""
-                text("Bản dựng $cur → bản dựng ${s.info.no}$size", Ui.GOLD, 6)
+                text("Phiên bản $cur → ${s.info.version}$size", Ui.GOLD, 6)
                 if (s.info.notes.isNotEmpty()) {
                     val c = Ui.card(a, 12)
                     c.addView(Ui.tv(a, "Có gì mới", 13f, Ui.SUB, true))
@@ -82,7 +82,7 @@ object UpdateUi {
                 btn("Để sau", false) { d.dismiss() }
             }
             is S.Downloading -> {
-                title("Đang tải bản dựng ${s.info.no}")
+                title("Đang tải phiên bản ${s.info.version}")
                 val known = s.total > 0
                 val frac = if (known) (s.done.toFloat() / s.total).coerceIn(0f, 1f) else 0f
                 body.addView(bar(a, frac, known), Ui.lpm(a, 14, 0, MATCH_PARENT, Ui.dp(a, 10)))
@@ -92,7 +92,7 @@ object UpdateUi {
             }
             is S.Downloaded -> {
                 title("Đã tải xong")
-                text("Bản dựng ${s.info.no} đã tải về máy. Bấm nút dưới để cài đặt, Android sẽ hỏi xác nhận một lần.")
+                text("Phiên bản ${s.info.version} đã tải về máy. Bấm nút dưới để cài đặt, Android sẽ hỏi xác nhận một lần.")
                 btn("Cài đặt ngay", true) { Updater.installNow() }
                 btn("Để sau", false) { d.dismiss() }
             }
@@ -166,7 +166,7 @@ object UpdateUi {
             else -> null
         } ?: return null
         val sub = when (s) {
-            is S.Downloading -> "Đang tải bản dựng ${info.no}…"
+            is S.Downloading -> "Đang tải phiên bản ${info.version}…"
             is S.Downloaded -> "Đã tải xong, chạm để cài đặt"
             is S.NeedPermission -> "Cần cho phép cài đặt, chạm để làm tiếp"
             is S.Installing -> "Đang cài đặt…"
@@ -178,7 +178,7 @@ object UpdateUi {
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11))
         row.addView(Ui.tv(a, "⬆", 20f, Ui.GOLD, true))
         val col = Ui.vbox(a)
-        col.addView(Ui.tv(a, "Có bản mới: bản dựng ${info.no}", 15f, Ui.GOLD, true))
+        col.addView(Ui.tv(a, "Có bản mới: phiên bản ${info.version}", 15f, Ui.GOLD, true))
         col.addView(Ui.tv(a, sub, 12.5f, Ui.SUB))
         row.addView(col, Ui.lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Ui.dp(a, 12) })
         row.addView(Ui.tv(a, "Cập nhật ›", 14f, Ui.GOLD, true))
