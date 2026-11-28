@@ -58,6 +58,12 @@ class AsrGuardTest {
         assertTrue(ok("Where are you going?", lang = "auto"))
     }
 
+    @Test fun autoLanguageAcceptsDialogueAfterInSessionLanguageChange() {
+        val russian = "Нам нужно уходить, пока они нас не нашли."
+        assertFalse(ok(russian, lang = "en"))
+        assertTrue(ok(russian, lang = "auto"))
+    }
+
     @Test fun trivialTextIsRejected() {
         assertFalse(ok(""))
         assertFalse(ok("..."))
