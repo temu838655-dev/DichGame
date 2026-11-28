@@ -6,6 +6,7 @@ plugins {
 
 // Số bản dựng do GitHub Actions truyền vào (-PbuildNo=<số lần chạy>), build ở máy thì là 0.
 val buildNo = (project.findProperty("buildNo") as String?)?.toIntOrNull() ?: 0
+val releaseVersion = (project.findProperty("releaseVersion") as String?)?.takeIf { Regex("^\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.-]+)?$").matches(it) } ?: "0.0.0-dev"
 // -PnoNative bỏ qua việc dựng engine Remote Play (nặng, mất vài chục phút): dùng cho bản thử giao diện trên máy ảo x86.
 val withNative = !project.hasProperty("noNative")
 
@@ -34,7 +35,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 20 + buildNo
-        versionName = if (buildNo > 0) "2.0.$buildNo" else "2.0"
+        versionName = releaseVersion
         buildConfigField("int", "BUILD_NO", "$buildNo")
         // Engine Remote Play (chiaki-ng) chỉ dựng cho chip arm64 (gần như mọi điện thoại hiện nay).
         // Bản armeabi-v7a và x86_64 vẫn chạy bình thường nhưng không có phần chơi PS5 trong app.
