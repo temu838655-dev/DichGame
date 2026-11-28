@@ -63,32 +63,27 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      # Khóa Release chỉ được lấy từ GitHub Secrets. CI nhánh thử nghiệm dùng khóa tạm,
-      # không bao giờ fallback về keystore lịch sử đã bị lộ.
+      # Chỉ build phát hành chính thức mới được nhận khóa ký production.
+      # Nhánh thử nghiệm/PR không được đưa GitHub Secrets vào môi trường và luôn dùng khóa CI tạm.
       - name: Nạp khóa ký mới an toàn
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && secrets.KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && secrets.KEY_PASSWORD || '' }}
           IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
         shell: bash
         run: |
           set -euo pipefail
-          any_secret="${KEYSTORE_BASE64}${KEYSTORE_PASSWORD}${KEY_ALIAS}${KEY_PASSWORD}"
           all_secrets=true
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!name}" ]; then all_secrets=false; fi
           done
-          if [ -n "$any_secret" ] && [ "$all_secrets" != "true" ]; then
-            echo "::error::Bộ GitHub Secrets ký APK chưa đầy đủ. Cần cấu hình đủ cả 4 secrets."
-            exit 1
-          fi
-          if [ "$IS_PUBLIC_RELEASE" = "true" ] && [ "$all_secrets" != "true" ]; then
-            echo "::error::Từ chối phát hành công khai: chưa cấu hình đủ khóa ký mới trong GitHub Secrets."
-            exit 1
-          fi
-          if [ "$all_secrets" = "true" ]; then
+          if [ "$IS_PUBLIC_RELEASE" = "true" ]; then
+            if [ "$all_secrets" != "true" ]; then
+              echo "::error::Từ chối phát hành công khai: chưa cấu hình đủ 4 GitHub Secrets của khóa ký mới."
+              exit 1
+            fi
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
             test -s "$RUNNER_TEMP/release.p12"
             echo "::add-mask::$KEYSTORE_PASSWORD"
@@ -97,7 +92,8 @@ jobs:
             echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Đã nạp khóa ký từ GitHub Secrets."
+            echo "Đã nạp khóa ký production cho bản phát hành chính thức."
+            echo "CAN_PUBLISH_RELEASE=true" >> "$GITHUB_ENV"
           else
             CI_PASS="$(openssl rand -base64 36)"
             echo "::add-mask::$CI_PASS"
@@ -109,12 +105,8 @@ jobs:
             echo "KEYSTORE_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=dichgame-ci" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
-            echo "::notice::Dùng khóa CI tạm thời; APK này không dành cho cài đặt/cập nhật production."
-          fi
-          if [ "$IS_PUBLIC_RELEASE" = "true" ]; then
-            echo "CAN_PUBLISH_RELEASE=true" >> "$GITHUB_ENV"
-          else
             echo "CAN_PUBLISH_RELEASE=false" >> "$GITHUB_ENV"
+            echo "::notice::Dùng khóa CI tạm thời; APK này không dành cho cài đặt/cập nhật production."
           fi
       # Android NDK đôi lúc được SDK Manager tải thành tệp ZIP hỏng trên runner GitHub.
       # Chuẩn bị NDK trước khi chạy Gradle, thử lại thay vì làm hỏng cả bản phát hành.
