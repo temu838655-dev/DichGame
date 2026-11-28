@@ -19,6 +19,41 @@ class UpdateTest {
         assertNull(Update.buildNo("v2.1.0", "DichGame v2.1.0"))
     }
 
+    @Test fun parseOfficialSemanticVersionReleaseAndAssetMetadata() {
+        val digest = "a".repeat(64)
+        val json = """[
+            {
+              "tag_name":"v2.1.0",
+              "name":"DichGame v2.1.0",
+              "draft":false,
+              "prerelease":false,
+              "html_url":"https://github.com/temu838655-dev/DichGame/releases/tag/v2.1.0",
+              "body":"Sửa lỗi và cải thiện độ ổn định\\n<!-- DICHGAME_BUILD_NO: 2680 -->",
+              "assets":[{
+                "name":"DichGame.apk",
+                "state":"uploaded",
+                "browser_download_url":"https://github.com/temu838655-dev/DichGame/releases/download/v2.1.0/DichGame.apk",
+                "size":123456,
+                "digest":"sha256:$digest"
+              }]
+            }
+        ]"""
+        val info = Update.parse(json, "DichGame.apk")!!
+        assertEquals(2680, info.no)
+        assertEquals("2.1.0", info.version)
+        assertEquals(123456L, info.size)
+        assertEquals(digest, info.sha256)
+        assertEquals("Sửa lỗi và cải thiện độ ổn định", info.notes)
+        assertTrue(Update.validAssetUrl(info.apk, "DichGame.apk"))
+    }
+
+    @Test fun releaseNotesHideInternalBuildMetadata() {
+        assertEquals(
+            "Cải thiện nhận dạng giọng nói",
+            Update.cleanNotes("Cải thiện nhận dạng giọng nói\\n<!-- DICHGAME_BUILD_NO: 2680 -->")
+        )
+    }
+
     @Test fun buildNumberRejectsUnrecognizedNames() {
         assertNull(Update.buildNo("release-1739", "DichGame 2.0"))
     }
