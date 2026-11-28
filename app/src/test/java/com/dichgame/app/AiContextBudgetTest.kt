@@ -15,4 +15,13 @@ class AiContextBudgetTest {
     @Test fun skipsBlankLines() {
         assertEquals(listOf("Go"), Ai.boundedHistory(listOf(" ", "Go", ""), 10))
     }
+
+    @Test fun dialogueFidelityInstructionProtectsMeaningAndUncertainRecognition() {
+        val instruction = Ai.dialogueFidelityInstruction()
+        assert(instruction.contains("phủ định/khẳng định"))
+        assert(instruction.contains("điều kiện"))
+        assert(instruction.contains("số lượng"))
+        assert(instruction.contains("không tự đoán"))
+        assert(instruction.contains("không thêm chi tiết"))
+    }
 }
