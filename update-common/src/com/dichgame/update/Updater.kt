@@ -44,6 +44,7 @@ object Updater {
     private lateinit var app: Context
     private var buildNo = 0
     private var asset = "DichGame.apk"
+    private var requireArm64 = true
     private var lastCheck = 0L
     @Volatile private var cancelled = false
     @Volatile private var working = false
@@ -56,10 +57,11 @@ object Updater {
     /** Số bản dựng đã tự hiện hộp thoại "Có bản mới" trong lần chạy này, để không hỏi lặp lại. */
     @Volatile var prompted = 0
 
-    fun init(ctx: Context, buildNo: Int, asset: String) {
+    fun init(ctx: Context, buildNo: Int, asset: String, requireArm64: Boolean = true) {
         app = ctx.applicationContext
         this.buildNo = buildNo
         this.asset = asset
+        this.requireArm64 = requireArm64
         cleanup()
     }
 
@@ -92,7 +94,7 @@ object Updater {
     }
 
     val installedBuild: Int get() = buildNo
-    val isArm64: Boolean get() = Update.testApi != null || Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+    val isArm64: Boolean get() = Update.testApi != null || !requireArm64 || Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
 
     // ---------------- Kiểm tra ----------------
 
