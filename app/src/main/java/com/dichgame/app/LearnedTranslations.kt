@@ -147,7 +147,7 @@ object LearnedTranslations {
         val original = source.trim()
         val vi = corrected.trim()
         if (game.isBlank() || original.isEmpty() || original.length > 2000 ||
-            vi.isEmpty() || vi.length > 1400 || original.contains('\\u0000') || vi.contains('\\u0000')) return false
+            vi.isEmpty() || vi.length > 1400 || original.contains('\u0000') || vi.contains('\u0000')) return false
         synchronized(lock) {
             val map = data(ctx, profile)
             if (profile in readOnly) return false
