@@ -96,7 +96,7 @@ object Update {
         val keep = raw.replace("\r", "").lines().filter {
             val t = it.trim()
             !t.startsWith("Co-Authored-By", true) && !t.startsWith("Claude-Session", true) &&
-                !t.startsWith("**Full Changelog**") && !t.startsWith("## What's Changed")
+                !t.startsWith("**Full Changelog**") && !t.startsWith("## What's Changed") && !BUILD_META.matches(t)
         }
         val s = keep.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
         return if (s.length <= 700) s else s.take(700).trimEnd() + "…"
