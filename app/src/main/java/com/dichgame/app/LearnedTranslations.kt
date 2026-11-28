@@ -230,7 +230,7 @@ object LearnedTranslations {
     fun clear(ctx: Context, profile: String, game: String) {
         synchronized(lock) {
             val map = data(ctx, profile)
-            val keys = map.values.filter { it.game.equals(game, ignoreCase = true) }.map { it.key }
+            val keys = map.values.filter { !it.manual && it.game.equals(game, ignoreCase = true) }.map { it.key }
             for (key in keys) map.remove(key)
             if (keys.isNotEmpty()) schedule(ctx, profile)
         }
