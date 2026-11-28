@@ -47,7 +47,7 @@ Trong lúc chạy, thông báo có 3 nút: **Chỉnh/Khóa khung**, **Dịch men
 2. Vào tab **Actions** › workflow **Build APK**. Nó chạy tự động mỗi lần đẩy code, hoặc bấm **Run workflow**.
 3. Khi xong có 2 file APK:
    - mục **Artifacts** của lần chạy (`DichGame-APKs`), và
-    - mục **Releases** của repo (chỉ khi đẩy tag phiên bản hợp lệ `vMAJOR.MINOR.PATCH`, ví dụ `v2.1.0`);
+   - mục **Releases** của repo (chỉ khi đẩy tag phiên bản hợp lệ `vMAJOR.MINOR.PATCH`, ví dụ `v2.1.0`);
 
 | File | Dùng cho |
 | --- | --- |
