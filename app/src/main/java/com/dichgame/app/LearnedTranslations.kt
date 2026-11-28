@@ -34,6 +34,9 @@ internal object LearnedTranslationRules {
         return normalize(src) != normalize(translated)
     }
 
+    fun isAutomaticEntryForGame(manual: Boolean, entryGame: String, game: String): Boolean =
+        !manual && entryGame.equals(game, ignoreCase = true)
+
     /** Manual corrections may be short, but must still be bounded and non-empty. */
     fun canSaveManual(source: String, vi: String): Boolean {
         val src = source.trim()
@@ -230,7 +233,7 @@ object LearnedTranslations {
     fun clear(ctx: Context, profile: String, game: String) {
         synchronized(lock) {
             val map = data(ctx, profile)
-            val keys = map.values.filter { !it.manual && it.game.equals(game, ignoreCase = true) }.map { it.key }
+            val keys = map.values.filter { LearnedTranslationRules.isAutomaticEntryForGame(it.manual, it.game, game) }.map { it.key }
             for (key in keys) map.remove(key)
             if (keys.isNotEmpty()) schedule(ctx, profile)
         }
