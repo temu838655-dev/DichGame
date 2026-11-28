@@ -13,6 +13,13 @@ class LearnedTranslationRulesTest {
         assertEquals(a, b)
     }
 
+    @Test fun languageKeyIgnoresSurroundingWhitespace() {
+        assertEquals(
+            LearnedTranslationRules.key("GTA VI", "en", "Lucia", false, "We need to leave."),
+            LearnedTranslationRules.key("GTA VI", " EN ", "Lucia", false, "We need to leave.")
+        )
+    }
+
     @Test fun speakerAndGameLanguageAndMenuStaySeparate() {
         val src = "We need to get out of here!"
         val lucia = LearnedTranslationRules.key("GTA VI", "en", "Lucia", false, src)
