@@ -34,7 +34,11 @@ object AsrGuard {
         "gracias", "merci", "danke", "obrigado", "grazie", "ありがとう", "ありがとうございました", "はい", "ええ", "うん", "谢谢", "謝謝", "你好", "감사합니다", "네", "спасибо", "да",
     )
 
-    private val TAG = Regex("\\[[^\\]]{0,40}]|\\([^)]{0,40}\\)|【[^】]{0,40}】|（[^）]{0,40}）|\\*[^*]{1,40}\\*|[♪♫♬]+")
+    // Only remove known non-verbal labels. Arbitrary parentheses/brackets may contain real dialogue (including negation).
+    private val TAG = Regex(
+        """(?:\\[(?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\\]|\\((?:music|gunfire|gun shot|footsteps|applause|laughter|laughing|sighs?|gasps?|inaudible|silence)\\)|【(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)】|（(?:music|gunfire|footsteps|applause|laughter|sighs?|gasps?|inaudible|silence)）|\\*(?:sighs?|laughing|laughter|gasps?|inaudible)\\*|[♪♫♬]+)""",
+        RegexOption.IGNORE_CASE
+    )
     private val SENTENCE = Regex("(?<=[.!?。！？…])\\s+")
 
     /** Âm lượng dưới mức này coi như gần im lặng. */
