@@ -685,6 +685,12 @@ class CaptureService : Service() {
                 SubtitleFusion.Kind.HOLD -> {}
                 SubtitleFusion.Kind.SHOW -> fresh.add(Line(o.speaker, o.text, nameLike, o.src))
                 SubtitleFusion.Kind.REPLACE -> {
+                    // Flush earlier SHOW lines before this correction. Otherwise a later
+                    // replacement from the same OCR frame can jump ahead of earlier dialogue.
+                    if (fresh.isNotEmpty()) {
+                        enqueue(fresh.toList(), speechMs, seenAt, false)
+                        fresh.clear()
+                    }
                     if (o.src == Src.MIXED) stats.inc("ghep")
                     enqueue(listOf(Line(o.speaker, o.text, nameLike, o.src)), speechMs, seenAt, true)
                 }
