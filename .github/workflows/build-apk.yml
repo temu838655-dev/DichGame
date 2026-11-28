@@ -227,7 +227,7 @@ jobs:
           echo "Package Android TV: $TV_PACKAGE (versionCode=$TV_VERSION_CODE)"
           echo "Hai APK hợp lệ, cùng chứng thư ký SHA-256: $PHONE_CERT" >> "$GITHUB_STEP_SUMMARY"
           if [ "$IS_PUBLIC_RELEASE" = "true" ]; then
-            # Chọn build-N lớn nhất theo số, không phụ thuộc thứ tự thời gian trả về từ GitHub.
+            # Validate the latest official release before allowing an update.
             # Release list is newest-first; accept legacy build-N and semantic-version tags.
             LATEST_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,isPrerelease \
               --jq '[.[] | select(.isDraft == false and .isPrerelease == false)] | first.tagName // empty')"
@@ -242,7 +242,6 @@ jobs:
                 echo "::error::Release trước $LATEST_TAG không có metadata build nội bộ; dừng để tránh tạo bản cập nhật không tương thích."
                 exit 1
               fi
-              PREVIOUS_BUILD_NO="${LATEST_TAG#build-}"
               if [ "$GITHUB_RUN_NUMBER" -le "$PREVIOUS_BUILD_NO" ]; then
                 echo "::error::Số bản dựng mới ($GITHUB_RUN_NUMBER) không cao hơn Release hiện tại ($LATEST_TAG). Dừng phát hành."
                 exit 1
