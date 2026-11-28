@@ -704,7 +704,8 @@ class CaptureService : Service() {
             val queuedReplacement = Job(lines, lines[0].src, ms, false, seenAt)
             val inserted = jobs.replaceRelatedPreservingPosition(queuedReplacement) { queued ->
                 queued.lines.any { a -> lines.any { b ->
-                    fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
+                    subtitleSpeakersMayMatch(a.speaker, b.speaker) &&
+                        fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
                 } }
             }
             if (inserted) {
