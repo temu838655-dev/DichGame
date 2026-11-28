@@ -695,16 +695,23 @@ class CaptureService : Service() {
     private fun enqueue(lines: List<Line>, speechMs: Long, seenAt: Long, replace: Boolean) {
         if (lines.isEmpty()) return
         var rep = replace
-        if (replace) {
-            // bản cũ của câu này còn đang chờ dịch thì thay ngay trong hàng chờ, khỏi hiện cả hai
-            val removed = jobs.removeAll { j -> j.lines.any { a -> lines.any { b -> fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE } } }
-            if (removed) rep = false
-        }
         // nhân vật đã nói trong ASR thì biết thời gian nói thật; câu chỉ có chữ thì ước lượng theo tốc độ nói đã nghe được
         var ms = speechMs
         if (ms == 0L && rate.cps > 0f) ms = (lines.sumOf { l -> l.text.count { c -> !c.isWhitespace() } } * 1000f / rate.cps).toLong()
+        val incoming = Job(lines, lines[0].src, ms, rep, seenAt)
+        if (replace) {
+            // Bản đầy đủ hơn phải thay đúng vị trí câu cũ trong hàng đợi.
+            // Nếu chỉ xóa câu cũ rồi addLast(), thứ tự có thể thành B, A-mới thay vì A-mới, B.
+            val inserted = jobs.replaceRelatedPreservingPosition(incoming) { queued ->
+                queued.lines.any { a -> lines.any { b ->
+                    fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
+                } }
+            }
+            if (inserted) rep = false
+        }
+        val job = if (rep == incoming.replace) incoming else Job(lines, lines[0].src, ms, false, seenAt)
         while (jobs.size >= maxJobs) { jobs.removeFirst(); stats.inc("hang_day") }
-        jobs.addLast(Job(lines, lines[0].src, ms, rep, seenAt))
+        jobs.addLast(job)
         pump()
     }
 
