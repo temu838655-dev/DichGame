@@ -742,7 +742,7 @@ class CaptureService : Service() {
             val candidate = jobs.pollFirst() ?: return
             // Nếu đã quá trễ và còn câu mới hơn, bỏ trước khi tốn thêm một lượt gọi AI.
             // Giữ lại job cuối cùng khi không có câu mới chờ, tránh bỏ mất câu thoại duy nhất.
-            if (shouldSkipStaleQueuedJob(now - candidate.seenAt, jobs.isNotEmpty())) {
+            if (shouldSkipStaleQueuedJob(now - candidate.seenAt, jobs.any { it.seenAt > candidate.seenAt })) {
                 stats.inc("hang_day")
                 continue
             }
@@ -793,12 +793,15 @@ class CaptureService : Service() {
         // Nếu bản thay thế đã nằm trong hàng đợi, tuyệt đối không phát bản dịch cũ trước nó.
         val superseded = jobs.any { queued ->
             queued.replace && queued.lines.any { newer ->
-                w.lines.any { older -> fusion.isSupersededBy(older.text, newer.text) }
+                w.lines.any { older ->
+                    subtitleSpeakersMayMatch(older.speaker, newer.speaker) &&
+                        fusion.isSupersededBy(older.text, newer.text)
+                }
             }
         }
         if (superseded) { stats.inc("hang_day"); return }
-        // Nếu một câu đã chậm hơn 8 giây và câu mới đang chờ, bỏ kết quả cũ để không lệch cảnh.
-        if (jobs.isNotEmpty() && now - w.seenAt > 8_000L) { stats.inc("hang_day"); return }
+        // Chỉ bỏ câu quá trễ khi thực sự có câu mới hơn đang chờ; tránh nhầm thứ tự do OCR/ASR đến lệch.
+        if (now - w.seenAt > 8_000L && jobs.any { it.seenAt > w.seenAt }) { stats.inc("hang_day"); return }
         val text = cards.joinToString(" ") { it.tr.text }
         val item = SubtitlePacer.Item(text, w.src, pacer.holdFor(text, w.speechMs), cards[0].speaker, Payload(cards, w.seenAt))
         val shown = pacer.submit(item, now, w.replace)
