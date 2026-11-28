@@ -330,7 +330,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "${{ github.ref_name }}"
-          name: "DichGame ${{ github.ref_name }}"
+          name: "Bản dựng ${{ github.run_number }} · DichGame ${{ github.ref_name }}"
           target_commitish: "${{ github.sha }}"
           prerelease: false
           make_latest: true
