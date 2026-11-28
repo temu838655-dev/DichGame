@@ -120,6 +120,14 @@ class SubtitleFusion(
     /** Một câu nhận dạng từ âm thanh (đã qua AsrGuard). */
     fun onAsr(text: String, now: Long): List<Out> {
         prune(now)
+        // Ưu tiên câu đã được OCR xác nhận đầy đủ: một phần đầu mơ hồ khác
+        // không được khiến bản ASR trùng hoàn chỉnh bị giữ lại rồi hiện lần hai.
+        val exactMatch = shown.firstOrNull { relation(text, it.text) == Rel.SAME }
+        if (exactMatch != null) {
+            exactMatch.at = now
+            note("asr_trung")
+            return listOf(Out(Kind.DROP, text, null, Src.ASR, "đã có bản đầy đủ"))
+        }
         // ASR không có nhãn người nói. Nếu cùng một phần đầu đang gắn với nhiều
         // nhân vật khác nhau, không được ghép tùy tiện vào phần tử đầu tiên.
         val prefixMatches = shown.filter { s ->
@@ -128,9 +136,11 @@ class SubtitleFusion(
         }
         val candidateSpeakers = prefixMatches.map { it.speaker?.trim()?.lowercase(Locale.ROOT) }.distinct()
         if (candidateSpeakers.size > 1) {
-            if (pending.none { relation(text, it.text) != Rel.NONE }) {
-                pending.add(Pending(text, now + confirmHoldMs))
+            if (pending.any { relation(text, it.text) != Rel.NONE }) {
+                note("asr_trung_cho")
+                return listOf(Out(Kind.DROP, text, null, Src.ASR, "câu ASR này đang chờ"))
             }
+            pending.add(Pending(text, now + confirmHoldMs))
             note("asr_cho_nguoi_noi_mo_ho")
             return listOf(Out(Kind.HOLD, text, null, Src.ASR, "nhiều người nói có cùng phần đầu; không đoán người nói"))
         }
