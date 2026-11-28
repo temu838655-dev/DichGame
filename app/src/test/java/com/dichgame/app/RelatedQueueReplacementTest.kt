@@ -95,4 +95,10 @@ class RelatedQueueReplacementTest {
         assertFalse(shouldSkipStaleQueuedJob(1_000L, hasNewerJobs = true))
     }
 
+    @Test fun stalePolicyRequiresAnActuallyNewerTimestamp() {
+        assertTrue(hasNewerQueuedJob(100L, listOf(90L, 101L)))
+        assertFalse(hasNewerQueuedJob(100L, listOf(90L, 100L)))
+        assertFalse(hasNewerQueuedJob(100L, emptyList()))
+    }
+
 }
