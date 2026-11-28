@@ -5,6 +5,7 @@ plugins {
 
 // Số bản dựng do GitHub Actions truyền vào (-PbuildNo=<số lần chạy>), build ở máy thì là 0.
 val buildNo = (project.findProperty("buildNo") as String?)?.toIntOrNull() ?: 0
+val releaseVersion = (project.findProperty("releaseVersion") as String?)?.takeIf { Regex("^\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.-]+)?$").matches(it) } ?: "0.0.0-dev"
 
 android {
     namespace = "com.dichgame.tv"
@@ -14,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 3 + buildNo
-        versionName = "1.2"
+        versionName = releaseVersion
         buildConfigField("int", "BUILD_NO", "$buildNo")
     }
     // Không có fallback sang khóa cũ hoặc mật khẩu mặc định.
