@@ -51,6 +51,12 @@ class LearnedTranslationRulesTest {
         assertEquals(null, LearnedTranslationRules.evictionKey(listOf("manual1" to true, "manual2" to true)))
     }
 
+    @Test fun clearingAutomaticMemoryNeverTargetsManualCorrections() {
+        assertTrue(LearnedTranslationRules.isAutomaticEntryForGame(false, "GTA VI", "gta vi"))
+        assertFalse(LearnedTranslationRules.isAutomaticEntryForGame(true, "GTA VI", "GTA VI"))
+        assertFalse(LearnedTranslationRules.isAutomaticEntryForGame(false, "GTA V", "GTA VI"))
+    }
+
     @Test fun normalizeDoesNotRemovePunctuationThatCanChangeMeaning() {
         val a = LearnedTranslationRules.key("GTA VI", "en", null, false, "Don't shoot!")
         val b = LearnedTranslationRules.key("GTA VI", "en", null, false, "Don't shoot?")
