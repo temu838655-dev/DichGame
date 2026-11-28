@@ -1,6 +1,7 @@
 package com.dichgame.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiContextBudgetTest {
@@ -18,10 +19,10 @@ class AiContextBudgetTest {
 
     @Test fun dialogueFidelityInstructionProtectsMeaningAndUncertainRecognition() {
         val instruction = Ai.dialogueFidelityInstruction()
-        assert(instruction.contains("phủ định/khẳng định"))
-        assert(instruction.contains("điều kiện"))
-        assert(instruction.contains("số lượng"))
-        assert(instruction.contains("không tự đoán"))
-        assert(instruction.contains("không thêm chi tiết"))
+        assertTrue(instruction.contains("phủ định/khẳng định"))
+        assertTrue(instruction.contains("điều kiện"))
+        assertTrue(instruction.contains("số lượng"))
+        assertTrue(instruction.contains("không tự đoán"))
+        assertTrue(instruction.contains("không thêm chi tiết"))
     }
 }
