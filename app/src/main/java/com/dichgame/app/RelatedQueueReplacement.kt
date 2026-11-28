@@ -21,3 +21,10 @@ internal fun <T> java.util.ArrayDeque<T>.replaceRelatedPreservingPosition(
     }
     return true
 }
+
+/**
+ * Chỉ coi hai dòng là cùng người nói khi ít nhất một bên chưa xác định được tên,
+ * hoặc hai tên đã biết trùng nhau. Tránh sửa nhầm câu lặp của nhân vật khác.
+ */
+internal fun subtitleSpeakersMayMatch(first: String?, second: String?): Boolean =
+    first.isNullOrBlank() || second.isNullOrBlank() || first.equals(second, ignoreCase = true)
