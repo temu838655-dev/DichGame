@@ -11,16 +11,38 @@ object RecentLines {
     private const val MAX = 40
     private val items = ArrayList<Entry>()
 
-    /** Thêm một câu. Cùng câu gốc đã có thì thay bản cũ (câu được dịch lại hoặc đọc lại). */
+    /**
+     * Thêm một câu. Chỉ thay bản cũ khi người nói tương thích:
+     * - Hai tên đã biết khác nhau luôn là hai lượt thoại riêng.
+     * - Tên chưa biết có thể ghép với một người nói duy nhất.
+     * - Nếu cùng nội dung đang thuộc nhiều người nói đã biết, bản không rõ người nói
+     *   được giữ riêng thay vì ghi đè tùy tiện một nhân vật.
+     */
     @Synchronized
     fun add(orig: String, vi: String, speaker: String?, unsure: Boolean, at: Long) {
         if (orig.isBlank() || vi.isBlank()) return
         val k = OcrGuard.key(orig)
         if (k.isEmpty()) return
-        items.removeAll { OcrGuard.key(it.orig) == k }
+
+        val sameText = items.filter { OcrGuard.key(it.orig) == k }
+        val knownSpeakers = sameText.mapNotNull { normalizedSpeaker(it.speaker) }.distinct()
+        val ambiguousUnknown = normalizedSpeaker(speaker) == null && knownSpeakers.size > 1
+
+        if (!ambiguousUnknown) {
+            val incomingSpeaker = normalizedSpeaker(speaker)
+            items.removeAll { old ->
+                OcrGuard.key(old.orig) == k &&
+                    (incomingSpeaker == null || normalizedSpeaker(old.speaker) == null ||
+                        normalizedSpeaker(old.speaker) == incomingSpeaker)
+            }
+        }
+
         items.add(Entry(orig.trim(), vi.trim(), speaker, unsure, at))
         while (items.size > MAX) items.removeAt(0)
     }
+
+    private fun normalizedSpeaker(speaker: String?): String? =
+        speaker?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(java.util.Locale.ROOT)
 
     /** Mới nhất trước. */
     @Synchronized
