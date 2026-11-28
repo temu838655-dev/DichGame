@@ -185,7 +185,6 @@ object LearnedTranslations {
                     target.finishWrite(stream)
                     synchronized(lock) {
                         writeFailures.remove(profile)
-                        pending.remove(profile)
                     }
                     true
                 } catch (e: Exception) {
