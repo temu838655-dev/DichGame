@@ -61,7 +61,13 @@ class SubtitleFusion(
         val it = pending.iterator()
         while (it.hasNext()) {
             val p = it.next()
-            if (relation(text, p.text) != Rel.NONE) { it.remove(); note("asr_xac_nhan_boi_ocr") }
+            val relation = relation(text, p.text)
+            // ASR dài hơn OCR nghĩa là màn hình mới chỉ xác nhận phần đầu.
+            // Giữ ASR chờ để poll() có thể ghép phần đuôi; chỉ xóa khi OCR đã đủ câu.
+            if (relation == Rel.SAME || relation == Rel.A_EXTENDS_B) {
+                it.remove()
+                note("asr_xac_nhan_boi_ocr")
+            }
         }
         for (s in shown) {
             if (speaker != null && s.speaker != null && !speaker.equals(s.speaker, ignoreCase = true)) continue
