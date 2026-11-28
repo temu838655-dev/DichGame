@@ -18,7 +18,7 @@ internal object LearnedTranslationRules {
     fun normalize(text: String): String = text.trim().replace(whitespace, " ").lowercase(Locale.ROOT)
 
     fun key(game: String, lang: String, speaker: String?, ui: Boolean, source: String): String =
-        listOf(normalize(game), lang.lowercase(Locale.ROOT), if (ui) "menu" else "dialogue",
+        listOf(normalize(game), lang.trim().lowercase(Locale.ROOT), if (ui) "menu" else "dialogue",
             normalize(speaker.orEmpty()), normalize(source)).joinToString("\u0001")
 
     /** Evict oldest automatically learned entry, never a correction made by the user. */
