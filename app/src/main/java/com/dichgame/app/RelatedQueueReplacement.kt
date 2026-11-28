@@ -53,3 +53,13 @@ internal fun <T> java.util.ArrayDeque<T>.removeOldestBy(timestamp: (T) -> Long):
     }
     return snapshot[oldestIndex]
 }
+
+/**
+ * Job cũ chỉ bị bỏ sớm khi còn việc mới hơn đang chờ. Nếu đây là câu cuối,
+ * vẫn dịch dù đã trễ để không làm mất lời thoại duy nhất trong cảnh.
+ */
+internal fun shouldSkipStaleQueuedJob(
+    ageMs: Long,
+    hasNewerJobs: Boolean,
+    maxAgeMs: Long = 8_000L,
+): Boolean = hasNewerJobs && ageMs > maxAgeMs
