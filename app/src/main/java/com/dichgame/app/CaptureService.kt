@@ -724,16 +724,17 @@ class CaptureService : Service() {
         if (now < menuUntil) return
         pacer.poll(now)?.let { render(it) }
         if (translating) {
-            if (now - translatingSince < 30_000L) return
-            // Hủy quyền callback của request cũ trước khi chạy job tiếp theo.
-            // Nếu AI trả lời muộn, kết quả cũ không được phép ghi đè phụ đề mới.
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            if (!TranslationWatchdogPolicy.isExpired(translatingSince, elapsed)) return
+            // Mỗi dòng có thời hạn riêng; chừa đủ thời gian cho Gemini rồi CloudAPI trong chế độ tự động.
+            // Hủy callback trước khi chạy job tiếp theo để kết quả trả muộn không ghi đè phụ đề mới.
             translating = false
             translationEpoch.invalidate()
             stats.inc("dich_treo")
         }
         val w = jobs.pollFirst() ?: return
         translating = true
-        translatingSince = now
+        translatingSince = android.os.SystemClock.elapsedRealtime()
         val token = translationEpoch.begin()
         translateLines(w, token) { cards ->
             if (!translationEpoch.isCurrent(token) || !running) return@translateLines
@@ -751,6 +752,8 @@ class CaptureService : Service() {
             // Không chỉ chặn kết quả cuối: tránh tiếp tục gọi Gemini cho các dòng còn lại của job cũ.
             if (!running || !translationEpoch.isCurrent(token)) return
             if (i >= w.lines.size) { done(out); return }
+            // Một job có thể chứa nhiều người nói; không tính thời gian dịch dòng trước vào dòng kế tiếp.
+            translatingSince = android.os.SystemClock.elapsedRealtime()
             val line = w.lines[i]
             if (t == null) {
                 out.add(Card(line.speaker, line.text, TextTranslator.Tr(line.text, null, true, "may"), true))
