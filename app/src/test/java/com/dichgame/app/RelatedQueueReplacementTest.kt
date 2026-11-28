@@ -46,4 +46,18 @@ class RelatedQueueReplacementTest {
         assertEquals(mapOf("A-partial" to 1, "B" to 1, "A-tail" to 1), calls)
         assertEquals(listOf("A-full", "B"), queue.toList())
     }
+    @Test fun knownDifferentSpeakersMustNotBeMerged() {
+        assertFalse(subtitleSpeakersMayMatch("Anna", "Geralt"))
+    }
+
+    @Test fun speakerComparisonIsCaseInsensitive() {
+        assertTrue(subtitleSpeakersMayMatch("Anna", "ANNA"))
+    }
+
+    @Test fun unknownSpeakerDoesNotBlockTextBasedMatching() {
+        assertTrue(subtitleSpeakersMayMatch(null, "Anna"))
+        assertTrue(subtitleSpeakersMayMatch("Anna", null))
+        assertTrue(subtitleSpeakersMayMatch(null, null))
+    }
+
 }
