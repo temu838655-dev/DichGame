@@ -2,7 +2,7 @@ package com.dichgame.app
 
 /**
  * Các câu vừa dịch gần đây (câu gốc + bản dịch), chỉ giữ trong bộ nhớ để người dùng sửa lại bản dịch sai.
- * Không ghi ra đĩa; bị xoá khi bắt đầu một lần dịch mới hoặc khi app bị tắt. Câu nào người dùng sửa mới được lưu vào gói Việt hoá của game.
+ * Không ghi ra đĩa; bị xoá khi bắt đầu một lần dịch mới hoặc khi app bị tắt. Bản người dùng sửa được lưu riêng trong bộ nhớ dịch của game.
  * Không phụ thuộc Android.
  */
 object RecentLines {
