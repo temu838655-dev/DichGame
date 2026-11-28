@@ -197,11 +197,13 @@ object LearnedTranslations {
                     }
                     false
                 }
-                onComplete?.invoke(saved)
+                // UI callbacks are observers only; a callback failure must not terminate the writer task.
+                runCatching { onComplete?.invoke(saved) }
             }
             true
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            schedule(app, profile)
+            // The executor is unavailable: do not call schedule() on the same rejected executor.
+            // The caller receives false and can tell the user that durable saving was not queued.
             false
         }
     }
