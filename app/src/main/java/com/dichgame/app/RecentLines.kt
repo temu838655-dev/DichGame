@@ -6,7 +6,7 @@ package com.dichgame.app
  * Không phụ thuộc Android.
  */
 object RecentLines {
-    class Entry(val orig: String, val vi: String, val speaker: String?, val unsure: Boolean, val at: Long)
+    class Entry(val orig: String, val vi: String, val speaker: String?, val unsure: Boolean, val at: Long, val lang: String)
 
     private const val MAX = 40
     private val items = ArrayList<Entry>()
@@ -19,7 +19,7 @@ object RecentLines {
      *   được giữ riêng thay vì ghi đè tùy tiện một nhân vật.
      */
     @Synchronized
-    fun add(orig: String, vi: String, speaker: String?, unsure: Boolean, at: Long) {
+    fun add(orig: String, vi: String, speaker: String?, unsure: Boolean, at: Long, lang: String = "en") {
         if (orig.isBlank() || vi.isBlank()) return
         val k = OcrGuard.key(orig)
         if (k.isEmpty()) return
@@ -45,7 +45,7 @@ object RecentLines {
             }
         }
 
-        items.add(Entry(orig.trim(), vi.trim(), speaker, unsure, at))
+        items.add(Entry(orig.trim(), vi.trim(), speaker, unsure, at, lang.trim().lowercase(java.util.Locale.ROOT).ifEmpty { "en" }))
         while (items.size > MAX) items.removeAt(0)
     }
 
