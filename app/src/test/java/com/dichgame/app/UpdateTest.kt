@@ -63,6 +63,15 @@ class UpdateTest {
         assertEquals(730, Update.parse(json, "DichGame.apk")!!.no)
     }
 
+    @Test fun semanticVersionReleaseUsesHiddenBuildNumber() {
+        val json = list(rel("v2.1.0", "DichGame v2.1.0", asset("DichGame.apk", 1234),
+            body = "<!-- DICHGAME_BUILD_NO: 730 -->"))
+        val info = Update.parse(json, "DichGame.apk")!!
+        assertEquals(730, info.no)
+        assertEquals("2.1.0", info.version)
+        assertEquals("", info.notes)
+    }
+
     @Test fun noUsableReleaseGivesNull() {
         assertNull(Update.parse("[]", "DichGame.apk"))
         assertNull(Update.parse(list(rel("build-1", "Bản dựng 1", asset("Other.apk", 1))), "DichGame.apk"))
