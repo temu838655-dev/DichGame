@@ -33,6 +33,14 @@ internal object LearnedTranslationRules {
         if (src.contains('\u0000') || translated.contains('\u0000')) return false
         return normalize(src) != normalize(translated)
     }
+
+    /** Manual corrections may be short, but must still be bounded and non-empty. */
+    fun canSaveManual(source: String, vi: String): Boolean {
+        val src = source.trim()
+        val translated = vi.trim()
+        return src.length in 1..2000 && translated.length in 1..1400 &&
+            !src.contains('\u0000') && !translated.contains('\u0000')
+    }
 }
 
 /**
@@ -146,8 +154,7 @@ object LearnedTranslations {
                    ui: Boolean, source: String, corrected: String): Boolean {
         val original = source.trim()
         val vi = corrected.trim()
-        if (game.isBlank() || original.isEmpty() || original.length > 2000 ||
-            vi.isEmpty() || vi.length > 1400 || original.contains('\u0000') || vi.contains('\u0000')) return false
+        if (game.isBlank() || !LearnedTranslationRules.canSaveManual(original, vi)) return false
         synchronized(lock) {
             val map = data(ctx, profile)
             if (profile in readOnly) return false
