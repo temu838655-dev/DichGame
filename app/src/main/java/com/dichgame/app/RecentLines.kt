@@ -26,14 +26,22 @@ object RecentLines {
 
         val sameText = items.filter { OcrGuard.key(it.orig) == k }
         val knownSpeakers = sameText.mapNotNull { normalizedSpeaker(it.speaker) }.distinct()
-        val ambiguousUnknown = normalizedSpeaker(speaker) == null && knownSpeakers.size > 1
+        val incomingSpeaker = normalizedSpeaker(speaker)
 
-        if (!ambiguousUnknown) {
-            val incomingSpeaker = normalizedSpeaker(speaker)
-            items.removeAll { old ->
-                OcrGuard.key(old.orig) == k &&
-                    (incomingSpeaker == null || normalizedSpeaker(old.speaker) == null ||
-                        normalizedSpeaker(old.speaker) == incomingSpeaker)
+        items.removeAll { old ->
+            if (OcrGuard.key(old.orig) != k) return@removeAll false
+            val oldSpeaker = normalizedSpeaker(old.speaker)
+            when {
+                incomingSpeaker != null && oldSpeaker != null ->
+                    incomingSpeaker == oldSpeaker
+                incomingSpeaker == null ->
+                    // Không rõ người nói chỉ được thay lịch sử nếu không có nhiều
+                    // nhân vật cùng câu để lựa chọn.
+                    knownSpeakers.size <= 1
+                else ->
+                    // Khi lịch sử đã có nhiều người nói, không xóa mục vô danh
+                    // chỉ vì một nhân vật mới nói lại câu tương tự.
+                    knownSpeakers.size <= 1
             }
         }
 
