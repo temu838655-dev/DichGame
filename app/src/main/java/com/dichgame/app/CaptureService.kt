@@ -369,7 +369,8 @@ class CaptureService : Service() {
                 queue = q,
                 modelDirectory = dir,
                 // Game có thể đổi ngôn ngữ giữa phiên; Whisper phải tự nhận diện từng đoạn,
-                // không khóa cứng theo ngôn ngữ tại thời điểm bật dịch.
+                // không khóa cứng theo ngôn ngữ tại thời điểm bật dịch. Sherpa ONNX
+                // quy định chuỗi rỗng (không phải "auto") để bật tự nhận diện Whisper.
                 language = "",
                 onTranscript = { t -> handler.post { acceptAudioTranscript(t, 0L, 1f) } },
                 onError = { m -> handler.post { android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() } },
