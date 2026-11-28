@@ -33,4 +33,17 @@ class RelatedQueueReplacementTest {
         assertFalse(queue.replaceRelatedPreservingPosition("C") { it == "X" })
         assertEquals(listOf("A", "B"), queue.toList())
     }
+
+    @Test fun matchPredicateIsEvaluatedOnlyOncePerQueuedItem() {
+        val queue = ArrayDeque(listOf("A-partial", "B", "A-tail"))
+        val calls = HashMap<String, Int>()
+
+        assertTrue(queue.replaceRelatedPreservingPosition("A-full") { item ->
+            calls[item] = (calls[item] ?: 0) + 1
+            item.startsWith("A-")
+        })
+
+        assertEquals(mapOf("A-partial" to 1, "B" to 1, "A-tail" to 1), calls)
+        assertEquals(listOf("A-full", "B"), queue.toList())
+    }
 }
