@@ -105,11 +105,16 @@ class PhoneAudioCapture(
                 rec = openMic()
                 if (rec == null) { onMode("none:mic"); return }
                 recorder = rec
+                system = false
                 mode = "mic"; onMode("mic-fallback")
                 blocked = loop(rec, false)
             }
+            // AudioRecord có thể bị hệ thống thu hồi khi đổi tuyến âm thanh hoặc quyền.
+            // Không để dịch vụ báo như vẫn đang nghe khi luồng thu đã kết thúc bất thường.
+            if (running) onMode(if (system) "none:system" else "none:mic")
         } catch (_: Throwable) {
             // lỗi âm thanh không được làm hỏng phần dịch chữ
+            if (running) runCatching { onMode(if (mode == "system") "none:system" else "none:mic") }
         } finally {
             mode = "none"
             recorder = null
@@ -118,7 +123,7 @@ class PhoneAudioCapture(
         }
     }
 
-    /** Đọc liên tục tới khi dừng. Trả true nếu âm thanh trong bị chặn (đang phát mà bản thu im lặng hoàn toàn). */
+    /** Đọc liên tục. Trả true nếu nguồn hệ thống bị chặn hoặc AudioRecord báo lỗi cần fallback. */
     private fun loop(rec: AudioRecord, system: Boolean): Boolean {
         val buf = ShortArray(FRAME)
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -128,7 +133,13 @@ class PhoneAudioCapture(
         var playing = false
         while (running) {
             val n = rec.read(buf, 0, buf.size)
-            if (n < 0) { if (!running) break; try { Thread.sleep(50) } catch (_: InterruptedException) { break }; if (n == AudioRecord.ERROR_DEAD_OBJECT) break; continue }
+            if (n < 0) {
+                if (!running) break
+                // AudioRecord đã mất hiệu lực: thử chuyển từ âm thanh trong sang micro
+                // nếu đây là nguồn hệ thống; không lặp vô hạn với một micro đã hỏng.
+                if (system) return true
+                return false
+            }
             if (n == 0) continue
             queue.offer(if (n == buf.size) buf else buf.copyOf(n), RATE, 1)
             if (!system) continue
