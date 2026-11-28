@@ -200,6 +200,14 @@ caidat() {  # 4 trang Cài đặt, Giọng đọc, Phụ đề, Hồ sơ game v�
     pref_has 'name="hold_read" value="false"' || echo "Phụ đề: công tắc Giữ câu đủ lâu để đọc không lưu" >> "$F"
   fi
   sdemo subs
+  see "Giữ câu hiện nhanh (Beta)" || echo "Phụ đề: không thấy công tắc Giữ câu hiện nhanh (Beta)" >> "$F"
+  c=$(ui_center "Giữ câu hiện nhanh (Beta)"); y=${c#* }
+  if [ -n "$c" ]; then
+    shot caidat-subs-giu-nhanh
+    adb shell input tap 980 "$y"; sleep 1
+    pref_has 'name="keep_flash" value="true"' || echo "Phụ đề: công tắc Giữ câu hiện nhanh (Beta) không lưu" >> "$F"
+  fi
+  sdemo subs
   for t in "Cỡ chữ phụ đề" "Chế độ" "Nâng cao" "Công cụ"; do
     see "$t" || echo "Phụ đề: không thấy mục $t" >> "$F"
   done

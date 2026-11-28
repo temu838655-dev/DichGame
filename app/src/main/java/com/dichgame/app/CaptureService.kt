@@ -135,6 +135,8 @@ class CaptureService : Service() {
     private var needStable = 1
     private var cand = ""
     private var stable = 0
+    private var candUtts: List<Utterance> = emptyList()
+    private var candAt = 0L
     private var prevVi = ""
     private var menuUntil = 0L
     private val tvExec = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -821,7 +823,7 @@ class CaptureService : Service() {
             2 -> if (ocr?.isCloud == true) 1.0 else 0.7
             else -> 1.0
         }
-        return (pr.scanMs * f).toLong().coerceIn(100L, 4000L)
+        return FlashRescue.scanDelay((pr.scanMs * f).toLong().coerceIn(100L, 4000L), pr.keepFlash)
     }
 
     private fun batteryPct(): Int = try {
@@ -901,6 +903,7 @@ class CaptureService : Service() {
         }
         if (utts.isEmpty()) {
             if (textOnScreen) { textOnScreen = false; textGoneSince = now }
+            rescueFlash(prefs, null, now)
             fusion.onScreenEmpty(now)
             last = ""; cand = ""; stable = 0
             if (narrate || pacer.showing == null) { if (!autoShown) show("") }
@@ -911,8 +914,31 @@ class CaptureService : Service() {
         textOnScreen = true
         val sig = DialogueSplitter.signature(utts)
         if (sig == last) { finishBusy(); return }
-        if (sig != cand) { cand = sig; stable = 1 } else stable++
+        if (sig != cand) {
+            rescueFlash(prefs, utts, now)
+            cand = sig; stable = 1
+        } else stable++
+        candUtts = utts; candAt = scanAt
         if (stable < requiredStable(utts)) { finishBusy(); return }
+        acceptUtts(utts, sig, prefs, now, scanAt)
+        finishBusy()
+    }
+
+    /**
+     * "Giữ câu hiện nhanh (Beta)": câu ứng viên đã đọc được nhưng vừa biến mất ([next] = null) hoặc bị thay bằng [next]
+     * trước khi đủ số lần đọc ổn định thì vẫn đưa đi dịch (xem [FlashRescue.worthRescuing]). Không dùng cho Thuyết minh,
+     * vì Thuyết minh đọc thẳng chữ OCR, không có bước dịch để chặn câu dở.
+     */
+    private fun rescueFlash(prefs: Prefs, next: List<Utterance>?, now: Long) {
+        if (!prefs.keepFlash || narrate || cand.isEmpty()) return
+        val c = candUtts
+        if (!FlashRescue.worthRescuing(c, stable, requiredStable(c), candAt, now, next)) return
+        stats.inc("cau_nhanh_giu")
+        acceptUtts(c, cand, prefs, now, candAt)
+    }
+
+    /** Câu đã được tin (đủ số lần đọc ổn định, hoặc được cứu vì chớp nhanh): ghi nhớ người nói rồi dịch hoặc đọc. */
+    private fun acceptUtts(utts: List<Utterance>, sig: String, prefs: Prefs, now: Long, scanAt: Long) {
         last = sig
         // Chỉ nhớ người nói khi OCR đã ổn định; không lưu tên chưa được xác nhận.
         for (u in utts) if (!u.nameLike && !u.speaker.isNullOrBlank()) prefs.rememberSpeaker(u.speaker!!)
@@ -942,7 +968,6 @@ class CaptureService : Service() {
         val fresh = ArrayList<Line>()
         for (u in utts) applyOuts(fusion.onOcr(u.text, u.speaker, now), u.nameLike, fresh, 0L, scanAt)
         enqueue(fresh, 0L, scanAt, false)
-        finishBusy()
     }
 
     /** Xong một lượt đọc chữ (hoặc dịch menu/vùng): mở khóa quét, và cho câu đang chờ có cơ hội chạy. */

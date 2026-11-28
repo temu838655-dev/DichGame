@@ -443,6 +443,9 @@ class SettingsActivity : Activity() {
                     render()
                 })
                 divide()
+                toggle("Giữ câu hiện nhanh (Beta)",
+                    "Câu chỉ hiện chưa tới nửa giây vẫn được dịch thay vì bị bỏ. App quét ít nhất 4 lần mỗi giây nên tốn pin hơn.", p.keepFlash) { p.keepFlash = it }
+                divide()
                 addView(SUi.choiceRow(a, "Chế độ hiệu năng", { listOf("Tiết kiệm pin", "Cân bằng", "Chất lượng").getOrElse(p.perf) { "Cân bằng" } },
                     { listOf("Tiết kiệm pin", "Cân bằng", "Chất lượng") }) { p.perf = it })
                 divide()
@@ -457,7 +460,7 @@ class SettingsActivity : Activity() {
                 addView(SUi.padded(Ui.seekRow(a, "Tần suất quét (chỉnh tinh)",
                     { v -> "${v * 100} ms" }, 1, 30, (p.scanMs / 100).coerceIn(1, 30)) { p.scanMs = it * 100 }))
             }
-            note("Máy nóng hoặc sót câu thoại thì chỉnh ở đây. Kỹ: chờ chữ hiện đủ rồi mới dịch, ít dịch nhầm câu đang hiện dở; Nhanh: dịch ngay khi thấy chữ. Đọc nhiều lần mỗi giây đỡ sót câu thoại nhưng máy nóng và hao pin hơn (mặc định 2,5 lần mỗi giây). Tiết kiệm pin: quét thưa gấp đôi, đỡ nóng máy nhưng có thể sót câu hiện rất nhanh. Chất lượng: quét dày hơn (nhanh hơn khoảng 40%), tốn pin hơn. Quét nhanh đỡ sót câu thoại, quét chậm đỡ nóng máy.")
+            note("Máy nóng hoặc sót câu thoại thì chỉnh ở đây. Kỹ: chờ chữ hiện đủ rồi mới dịch, ít dịch nhầm câu đang hiện dở; Nhanh: dịch ngay khi thấy chữ. Đọc nhiều lần mỗi giây đỡ sót câu thoại nhưng máy nóng và hao pin hơn (mặc định 2,5 lần mỗi giây). Tiết kiệm pin: quét thưa gấp đôi, đỡ nóng máy nhưng có thể sót câu hiện rất nhanh. Chất lượng: quét dày hơn (nhanh hơn khoảng 40%), tốn pin hơn. Quét nhanh đỡ sót câu thoại, quét chậm đỡ nóng máy. Giữ câu hiện nhanh (Beta): câu đã đọc được một lần rồi biến mất hoặc bị câu khác thay trước khi kịp đọc lần hai vẫn được dịch, thay vì bị bỏ (ở chế độ Nhanh câu vốn được dịch ngay từ lần đọc đầu, nên ở đó công tắc chủ yếu giúp quét dày hơn). Câu dưới 4 chữ cái, thẻ tên và chữ đang hiện dần từng chữ không được cứu. Thấy dịch ra câu lạ thì tắt đi.")
 
             heading("Công cụ")
             group(null, 0, 0) {

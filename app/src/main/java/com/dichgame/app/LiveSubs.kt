@@ -98,6 +98,8 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     private var needStable = 1
     private var cand = ""
     private var stable = 0
+    private var candUtts: List<Utterance> = emptyList()
+    private var candAt = 0L
     private var last = ""
     private var prevVi = ""
     private var lastFine: IntArray? = null
@@ -338,7 +340,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
             2 -> if (ocr?.isCloud == true) 1.0 else 0.7
             else -> 1.0
         }
-        return (pr.scanMs * f).toLong().coerceIn(120L, 4000L)
+        return FlashRescue.scanDelay((pr.scanMs * f).toLong().coerceIn(120L, 4000L), pr.keepFlash)
     }
 
     private fun capture() {
@@ -504,6 +506,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         }
         if (utts.isEmpty()) {
             if (textOnScreen) { textOnScreen = false; textGoneSince = now }
+            rescueFlash(prefs, null, now)
             fusion.onScreenEmpty(now)
             last = ""; cand = ""; stable = 0
             if (pacer.showing == null) notice("") else if (canHide(now)) softHide() else scheduleHide()
@@ -513,8 +516,31 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         textOnScreen = true
         val sig = DialogueSplitter.signature(utts)
         if (sig == last) { finishBusy(); return }
-        if (sig != cand) { cand = sig; stable = 1 } else stable++
+        if (sig != cand) {
+            rescueFlash(prefs, utts, now)
+            cand = sig; stable = 1
+        } else stable++
+        candUtts = utts; candAt = scanAt
         if (stable < requiredStable(utts)) { finishBusy(); return }
+        acceptUtts(utts, sig, prefs, now, scanAt)
+        finishBusy()
+    }
+
+    /**
+     * "Giữ câu hiện nhanh (Beta)": câu ứng viên đã đọc được nhưng vừa biến mất ([next] = null) hoặc bị thay bằng [next]
+     * trước khi đủ số lần đọc ổn định thì vẫn đưa đi dịch (xem [FlashRescue.worthRescuing]).
+     */
+    private fun rescueFlash(prefs: Prefs, next: List<Utterance>?, now: Long) {
+        if (!prefs.keepFlash || narrate || cand.isEmpty()) return
+        val c = candUtts
+        if (!FlashRescue.worthRescuing(c, stable, requiredStable(c), candAt, now, next)) return
+        stats.inc("cau_nhanh_giu")
+        Log.i(TAG, "giu cau nhanh: " + c.joinToString(" | ") { it.text })
+        acceptUtts(c, cand, prefs, now, candAt)
+    }
+
+    /** Câu đã được tin (đủ số lần đọc ổn định, hoặc được cứu vì chớp nhanh): ghi nhớ người nói rồi xếp vào hàng dịch. */
+    private fun acceptUtts(utts: List<Utterance>, sig: String, prefs: Prefs, now: Long, scanAt: Long) {
         last = sig
         // Chỉ nhớ người nói khi OCR đã ổn định; không lưu tên chưa được xác nhận.
         for (u in utts) if (!u.nameLike && !u.speaker.isNullOrBlank()) prefs.rememberSpeaker(u.speaker!!)
@@ -528,7 +554,6 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         val fresh = ArrayList<Line>()
         for (u in utts) applyOuts(fusion.onOcr(u.text, u.speaker, now), u.nameLike, fresh, 0L, scanAt)
         enqueue(fresh, 0L, scanAt, false)
-        finishBusy()
     }
 
     private fun applyOuts(outs: List<SubtitleFusion.Out>, nameLike: Boolean, fresh: MutableList<Line>, speechMs: Long, seenAt: Long) {

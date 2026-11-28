@@ -622,6 +622,10 @@ class Prefs(ctx: Context) {
     var holdRead: Boolean
         get() = sp.getBoolean("hold_read", true)
         set(v) = sp.edit().putBoolean("hold_read", v).apply()
+    /** Giữ câu hiện nhanh (Beta): câu chớp chưa kịp đọc đủ số lần ổn định vẫn được dịch, và quét dày hơn. Mặc định tắt. */
+    var keepFlash: Boolean
+        get() = sp.getBoolean("keep_flash", false)
+        set(v) = sp.edit().putBoolean("keep_flash", v).apply()
     var speak: Boolean
         get() = listenOnly || sp.getBoolean("speak", true)
         set(v) {
