@@ -204,7 +204,7 @@ caidat() {  # 4 trang Cài đặt, Giọng đọc, Phụ đề, Hồ sơ game v�
   c=$(ui_center "Giữ câu hiện nhanh (Beta)"); y=${c#* }
   if [ -n "$c" ]; then
     shot caidat-subs-giu-nhanh
-    adb shell input tap 930 "$y"; sleep 1  # công tắc đang tắt nằm lệch trái hơn lúc bật
+    adb shell input tap 930 $((y + 41)); sleep 1  # công tắc nằm giữa hàng (dưới tiêu đề), và lệch trái khi đang tắt
     pref_has 'name="keep_flash" value="true"' || echo "Phụ đề: công tắc Giữ câu hiện nhanh (Beta) không lưu" >> "$F"
   fi
   sdemo subs
