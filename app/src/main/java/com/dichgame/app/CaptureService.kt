@@ -713,7 +713,11 @@ class CaptureService : Service() {
                 return
             }
         }
-        while (jobs.size >= maxJobs) { jobs.removeFirst(); stats.inc("hang_day") }
+        while (jobs.size >= maxJobs) {
+            // Thay thế OCR có thể nằm ở vị trí cũ nhưng vừa được cập nhật; đừng mặc định xóa đầu hàng đợi.
+            jobs.removeOldestBy { it.seenAt } ?: break
+            stats.inc("hang_day")
+        }
         jobs.addLast(incoming)
         pump()
     }
@@ -733,7 +737,18 @@ class CaptureService : Service() {
             translationEpoch.invalidate()
             stats.inc("dich_treo")
         }
-        val w = jobs.pollFirst() ?: return
+        var nextJob: Job? = null
+        while (nextJob == null) {
+            val candidate = jobs.pollFirst() ?: return
+            // Nếu đã quá trễ và còn câu mới hơn, bỏ trước khi tốn thêm một lượt gọi AI.
+            // Giữ lại job cuối cùng khi không có câu mới chờ, tránh bỏ mất câu thoại duy nhất.
+            if (jobs.isNotEmpty() && now - candidate.seenAt > 8_000L) {
+                stats.inc("hang_day")
+                continue
+            }
+            nextJob = candidate
+        }
+        val w = nextJob ?: return
         translating = true
         translatingSince = android.os.SystemClock.elapsedRealtime()
         val token = translationEpoch.begin()
