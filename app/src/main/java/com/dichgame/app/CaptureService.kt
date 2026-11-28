@@ -93,7 +93,7 @@ class CaptureService : Service() {
     private class Line(val speaker: String?, val text: String, val nameLike: Boolean, val src: Src)
     /** Một việc dịch: một hoặc vài câu hiện cùng lúc (nhiều người nói trên cùng một khung hình). */
     private class Job(val lines: List<Line>, val src: Src, val speechMs: Long, val replace: Boolean, val seenAt: Long)
-    private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean)
+    private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean, val sourceLang: String)
     private class Payload(val cards: List<Card>, val seenAt: Long)
     /** Các câu đã qua bộ hợp nhất, chờ dịch (mỗi lúc chỉ dịch một việc để giữ đúng thứ tự). */
     private val jobs = java.util.ArrayDeque<Job>()
@@ -772,13 +772,13 @@ class CaptureService : Service() {
             translatingSince = android.os.SystemClock.elapsedRealtime()
             val line = w.lines[i]
             if (t == null) {
-                out.add(Card(line.speaker, line.text, TextTranslator.Tr(line.text, null, true, "may"), true))
+                out.add(Card(line.speaker, line.text, TextTranslator.Tr(line.text, null, true, "may"), true, lang))
                 next(i + 1)
             } else {
                 t.translateFull(line.text, line.speaker) { tr ->
                     if (!running || !translationEpoch.isCurrent(token)) return@translateFull
                     // một cái tên đứng riêng được giữ nguyên là bình thường, không đánh dấu "chưa chắc"
-                    out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                    out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike, t.sourceLanguage))
                     next(i + 1)
                 }
             }
@@ -812,7 +812,7 @@ class CaptureService : Service() {
         val p = item.payload as? Payload ?: return
         showCards(p.cards, item.src)
         val at = System.currentTimeMillis()
-        for (c in p.cards) RecentLines.add(c.orig, c.tr.text, c.speaker, c.unsure, at)
+        for (c in p.cards) RecentLines.add(c.orig, c.tr.text, c.speaker, c.unsure, at, c.sourceLang)
         // độ trễ: từ lúc chữ được đọc từ màn hình (hoặc lời nghe được nhận dạng xong) tới lúc bản dịch hiện; chưa gồm thời gian nhận dạng giọng nói
         stats.latency(System.currentTimeMillis() - p.seenAt)
         scheduleHide()
