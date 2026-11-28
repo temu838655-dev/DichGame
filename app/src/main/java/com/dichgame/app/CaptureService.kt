@@ -370,7 +370,7 @@ class CaptureService : Service() {
                 modelDirectory = dir,
                 // Game có thể đổi ngôn ngữ giữa phiên; Whisper phải tự nhận diện từng đoạn,
                 // không khóa cứng theo ngôn ngữ tại thời điểm bật dịch.
-                language = "auto",
+                language = "",
                 onTranscript = { t -> handler.post { acceptAudioTranscript(t, 0L, 1f) } },
                 onError = { m -> handler.post { android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() } },
                 onTranscriptMeta = { t, ms, rms -> handler.post { acceptAudioTranscript(t, ms, rms) } },
