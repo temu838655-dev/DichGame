@@ -24,12 +24,13 @@ object RecentLines {
         val k = OcrGuard.key(orig)
         if (k.isEmpty()) return
 
-        val sameText = items.filter { OcrGuard.key(it.orig) == k }
+        val normalizedLang = lang.trim().lowercase(java.util.Locale.ROOT).ifEmpty { "en" }
+        val sameText = items.filter { OcrGuard.key(it.orig) == k && it.lang == normalizedLang }
         val knownSpeakers = sameText.mapNotNull { normalizedSpeaker(it.speaker) }.distinct()
         val incomingSpeaker = normalizedSpeaker(speaker)
 
         items.removeAll { old ->
-            if (OcrGuard.key(old.orig) != k) return@removeAll false
+            if (OcrGuard.key(old.orig) != k || old.lang != normalizedLang) return@removeAll false
             val oldSpeaker = normalizedSpeaker(old.speaker)
             when {
                 incomingSpeaker != null && oldSpeaker != null ->
@@ -45,7 +46,7 @@ object RecentLines {
             }
         }
 
-        items.add(Entry(orig.trim(), vi.trim(), speaker, unsure, at, lang.trim().lowercase(java.util.Locale.ROOT).ifEmpty { "en" }))
+        items.add(Entry(orig.trim(), vi.trim(), speaker, unsure, at, normalizedLang))
         while (items.size > MAX) items.removeAt(0)
     }
 
