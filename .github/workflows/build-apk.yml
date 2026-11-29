@@ -212,7 +212,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' }}
-          ALLOW_SIGNING_KEY_ROTATION: ${{ steps.release_ref.outputs.is_public == 'true' && secrets.ALLOW_SIGNING_KEY_ROTATION || '' }}
+          ALLOW_SIGNING_KEY_ROTATION: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' && secrets.ALLOW_SIGNING_KEY_ROTATION || '' }}
         shell: bash
         run: |
           set -euo pipefail
