@@ -61,6 +61,7 @@ run_case() {  # $1 = tên ngắn (phone/tv), $2 = gói, $3 = Activity, $4 = apk 
     shot "update-$name-0-no-update"; A logcat -d 2>&1 | tail -150 > "$OUT/update-$name-fulllog.txt"; savelog "$name"; return
   fi
   sleep 2; closedlg; shot "update-$name-1-found"
+  has_text "2.1.0" || fail "[$name] không hiển thị đúng phiên bản SemVer 2.1.0"
   if [ "$name" = phone ]; then
     has_text "Có bản mới" || fail "[$name] không thấy chữ 'Có bản mới' trên màn hình"
     tap_text "Cập nhật ngay" 20 || { fail "[$name] không thấy nút 'Cập nhật ngay'"; return; }
@@ -137,8 +138,8 @@ host, port = sys.argv[1], sys.argv[2]
 def asset(name):
     return {"name": name, "size": os.path.getsize("srv/" + name), "state": "uploaded",
             "browser_download_url": f"http://{host}:{port}/{name}"}
-rel = [{"tag_name": "build-2", "name": "Bản dựng 2", "html_url": f"http://{host}:{port}/",
-        "body": "Thử cập nhật trong app\n\nTải và cài ngay trong app, không cần mở trình duyệt.",
+rel = [{"tag_name": "v2.1.0", "name": "DichGame v2.1.0", "html_url": f"http://{host}:{port}/",
+        "body": "<!-- DICHGAME_BUILD_NO: 2 -->\n\nThử cập nhật trong app\n\nTải và cài ngay trong app, không cần mở trình duyệt.",
         "assets": [asset("DichGame.apk"), asset("DichGame-TV.apk")]}]
 json.dump(rel, open("srv/releases.json", "w"), ensure_ascii=False)
 PY
