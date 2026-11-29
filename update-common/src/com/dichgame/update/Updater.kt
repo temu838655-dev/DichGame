@@ -312,13 +312,16 @@ object Updater {
             set(S.Failed(info, "File tải về không mới hơn bản đang cài (mã ${av.second} so với $curCode)."))
             return
         }
+        val pi = app.packageManager.packageInstaller
+        var sessionId: Int? = null
+        var committed = false
         try {
-            val pi = app.packageManager.packageInstaller
             val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             p.setAppPackageName(app.packageName)
             p.setSize(f.length())
             if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             val id = pi.createSession(p)
+            sessionId = id
             pi.openSession(id).use { s ->
                 f.inputStream().use { inp ->
                     s.openWrite("update.apk", 0, f.length()).use { out ->
@@ -330,9 +333,14 @@ object Updater {
                 val pend = PendingIntent.getBroadcast(app, id, i, PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
                 set(S.Installing(info))
                 s.commit(pend.intentSender)
+                committed = true
             }
             Log.i(TAG, "da-giao-cho-trinh-cai-dat session=$id")
         } catch (e: Exception) {
+            if (sessionId != null && !committed) {
+                runCatching { pi.abandonSession(sessionId!!) }
+                    .onFailure { Log.w(TAG, "khong huy duoc session loi=${sessionId}: $it") }
+            }
             Log.w(TAG, "cai loi: $e")
             set(S.Failed(info, "Không bắt đầu cài được (${e.message ?: e.javaClass.simpleName})."))
         }
