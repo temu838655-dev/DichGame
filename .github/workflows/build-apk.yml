@@ -63,15 +63,32 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      # Xác thực tag trước khi bất kỳ GitHub Secret ký production nào được đưa vào môi trường.
+      - name: Xác thực tag SemVer trước khi nạp khóa
+        id: release_ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            RELEASE_VERSION="${GITHUB_REF_NAME#v}"
+            if [[ ! "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Tag phát hành phải đúng dạng SemVer vMAJOR.MINOR.PATCH, ví dụ v2.1.0; không chấp nhận số có số 0 ở đầu."
+              exit 1
+            fi
+            echo "is_public=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_public=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Chỉ build phát hành chính thức mới được nhận khóa ký production.
       # Nhánh thử nghiệm/PR không được đưa GitHub Secrets vào môi trường và luôn dùng khóa CI tạm.
       - name: Nạp khóa ký mới an toàn
         env:
-          KEYSTORE_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_BASE64 || '' }}
-          KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_PASSWORD || '' }}
-          KEY_ALIAS: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.KEY_ALIAS || '' }}
-          KEY_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.KEY_PASSWORD || '' }}
-          IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+          KEYSTORE_BASE64: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' && secrets.KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' && secrets.KEY_PASSWORD || '' }}
+          IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -194,8 +211,8 @@ jobs:
       - name: Xác minh chữ ký và định dạng hai APK
         env:
           GH_TOKEN: ${{ github.token }}
-          IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-          ALLOW_SIGNING_KEY_ROTATION: ${{ secrets.ALLOW_SIGNING_KEY_ROTATION }}
+          IS_PUBLIC_RELEASE: ${{ github.event_name == 'push' && steps.release_ref.outputs.is_public == 'true' }}
+          ALLOW_SIGNING_KEY_ROTATION: ${{ steps.release_ref.outputs.is_public == 'true' && secrets.ALLOW_SIGNING_KEY_ROTATION || '' }}
         shell: bash
         run: |
           set -euo pipefail
