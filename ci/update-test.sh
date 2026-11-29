@@ -65,8 +65,8 @@ run_case() {  # $1 = tên ngắn (phone/tv), $2 = gói, $3 = Activity, $4 = apk 
     has_text "Có bản mới" || fail "[$name] không thấy chữ 'Có bản mới' trên màn hình"
     tap_text "Cập nhật ngay" 20 || { fail "[$name] không thấy nút 'Cập nhật ngay'"; return; }
   else
-    has_text "Có bản mới" || fail "[$name] không thấy nút cập nhật trên màn hình TV"
-    tap_text "Có bản mới" 20 || { fail "[$name] không bấm được nút cập nhật TV"; return; }
+    has_text "Có phiên bản mới" || fail "[$name] không thấy nút cập nhật trên màn hình TV"
+    tap_text "Có phiên bản mới" 20 || { fail "[$name] không bấm được nút cập nhật TV"; return; }
   fi
 
   # đang tải (chụp một ảnh giữa chừng nếu bắt kịp), rồi tải xong thì cần quyền cài đặt
@@ -111,7 +111,11 @@ run_case() {  # $1 = tên ngắn (phone/tv), $2 = gói, $3 = Activity, $4 = apk 
   A shell am start -n "$pkg/$act" --es dg_update_api "http://$HOST:$PORT/releases.json" >/dev/null 2>&1
   if ! wait_log "moi-nhat" 40; then fail "[$name] mở lại bản mới mà app vẫn không báo là mới nhất"; fi
   sleep 2; closedlg; shot "update-$name-6-after"
-  has_text "Có bản mới" && fail "[$name] bản mới mở lên vẫn còn nhắc 'Có bản mới'"
+  if [ "$name" = phone ]; then
+    has_text "Có bản mới" && fail "[$name] bản mới mở lên vẫn còn nhắc 'Có bản mới'"
+  else
+    has_text "Có phiên bản mới" && fail "[$name] bản mới mở lên vẫn còn nhắc cập nhật"
+  fi
   savelog "$name"
   echo "[$name] xong $(date +%T)" >> "$OUT/update-log.txt"
 }
