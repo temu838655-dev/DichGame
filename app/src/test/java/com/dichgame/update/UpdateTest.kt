@@ -54,8 +54,20 @@ class UpdateTest {
         )
     }
 
-    @Test fun buildNumberRejectsUnrecognizedNames() {
+    @Test fun buildNumberRejectsUnrecognizedNamesAndInvalidSemanticTags() {
         assertNull(Update.buildNo("release-1739", "DichGame 2.0"))
+        assertNull(Update.buildNo("v02.1.0", "DichGame v02.1.0", "<!-- DICHGAME_BUILD_NO: 1820 -->"))
+        assertNull(Update.buildNo("v2.1", "DichGame v2.1", "<!-- DICHGAME_BUILD_NO: 1820 -->"))
+        assertNull(Update.buildNo("v2.1.0-rc.1", "DichGame v2.1.0-rc.1", "<!-- DICHGAME_BUILD_NO: 1820 -->"))
+        assertNull(Update.buildNo("v2.1.0", "DichGame v2.1.0", "<!-- DICHGAME_BUILD_NO: 0 -->"))
+        assertNull(Update.buildNo("v2.1.0", "DichGame v2.1.0",
+            "<!-- DICHGAME_BUILD_NO: 1820 -->\\n<!-- DICHGAME_BUILD_NO: 1821 -->"))
+        assertEquals("Phiên bản mới", Update.releaseVersion("v02.1.0"))
+    }
+
+    @Test fun legacyBuildTagsRemainSupportedButMustBePositive() {
+        assertEquals(1467, Update.buildNo("build-1467", "DichGame"))
+        assertNull(Update.buildNo("build-0", "DichGame"))
     }
 
     @Test fun assetUrlRequiresExactRepositoryReleasePath() {
