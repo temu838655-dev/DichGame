@@ -55,12 +55,23 @@ class UpdateTest {
         assertEquals(719, Update.parse(json, "DichGame.apk")!!.no)
     }
 
-    @Test fun releaseFromVersionTagUsesNumberInName() {
+    @Test fun semanticReleaseCanReadLegacyBuildNumberFromName() {
         val json = list(
-            rel("v2.1", "Bản dựng 730 · v2.1", asset("DichGame.apk", 10)),
+            rel("v2.1.0", "Bản dựng 730 · v2.1.0", asset("DichGame.apk", 10)),
             rel("build-715", "Bản dựng 715", asset("DichGame.apk", 10))
         )
-        assertEquals(730, Update.parse(json, "DichGame.apk")!!.no)
+        val info = Update.parse(json, "DichGame.apk")!!
+        assertEquals(730, info.no)
+        assertEquals("2.1.0", info.version)
+    }
+
+    @Test fun rejectsMalformedSemanticReleaseTags() {
+        val json = list(
+            rel("v2.1", "Bản dựng 900 · v2.1", asset("DichGame.apk", 10)),
+            rel("v02.1.0", "Bản dựng 901 · v02.1.0", asset("DichGame.apk", 10)),
+            rel("build-715", "Bản dựng 715", asset("DichGame.apk", 10))
+        )
+        assertEquals(715, Update.parse(json, "DichGame.apk")!!.no)
     }
 
     @Test fun semanticVersionReleaseUsesHiddenBuildNumber() {
