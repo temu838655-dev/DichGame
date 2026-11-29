@@ -21,16 +21,30 @@ object Update {
     private val TAG = Regex("^build-(\\d+)$")
     private val NAME = Regex("^Bản dựng (\\d+)")
     private val BUILD_META = Regex("(?m)^<!-- DICHGAME_BUILD_NO: (\\d+) -->\\s*$")
-    private val SEMVER = Regex("^v(\\d+\\.\\d+\\.\\d+)$")
+    private val SEMVER = Regex("^v((?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*))$")
 
     /** Số bản dựng của một bản phát hành: lấy từ tag build-N, hoặc từ tên "Bản dựng N" (bản phát hành gắn tag v*). */
-    internal fun buildNo(tag: String, name: String, body: String = ""): Int? =
-        TAG.find(tag)?.groupValues?.get(1)?.toIntOrNull()
-            ?: BUILD_META.find(body)?.groupValues?.get(1)?.toIntOrNull()
-            ?: NAME.find(name)?.groupValues?.get(1)?.toIntOrNull()
+    internal fun buildNo(tag: String, name: String, body: String = ""): Int? {
+        val legacyTag = TAG.matchEntire(tag)?.groupValues?.get(1)?.toIntOrNull()
+        if (legacyTag != null) return legacyTag.takeIf { it > 0 }
+
+        // Chỉ chấp nhận metadata trên tag SemVer hợp lệ; không để tag tùy ý giả làm release chính thức.
+        if (!SEMVER.matches(tag)) return null
+
+        val metadata = BUILD_META.findAll(body).toList()
+        if (metadata.size == 1) {
+            val value = metadata.single().groupValues[1].toIntOrNull()
+            if (value != null) return value.takeIf { it > 0 }
+        } else if (metadata.size > 1) {
+            return null
+        }
+
+        val legacyName = NAME.find(name)?.groupValues?.get(1)?.toIntOrNull()
+        return legacyName?.takeIf { it > 0 }
+    }
 
     internal fun releaseVersion(tag: String): String =
-        SEMVER.find(tag)?.groupValues?.get(1) ?: "Phiên bản mới"
+        SEMVER.matchEntire(tag)?.groupValues?.get(1) ?: "Phiên bản mới"
 
     /**
      * Đọc danh sách bản phát hành của GitHub, trả về bản có số lớn nhất mà đã có file [assetName]
