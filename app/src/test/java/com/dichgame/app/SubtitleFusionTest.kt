@@ -63,12 +63,72 @@ class SubtitleFusionTest {
         assertEquals("We need to leave before they find us tonight.", o[0].text)
     }
 
+    @Test fun speakerTaggedHalfOcrIsFusedWithFullAsrAndKeepsSpeaker() {
+        val f = SubtitleFusion()
+        f.onOcr("We need to leave before", "Anna", 1_000)
+        val o = f.onAsr("We need to leave before they find us tonight.", 2_000)
+        assertEquals(listOf(Kind.REPLACE), kinds(o))
+        assertEquals(Src.MIXED, o[0].src)
+        assertEquals("Anna", o[0].speaker)
+        assertEquals("We need to leave before they find us tonight.", o[0].text)
+    }
+
     @Test fun fusionKeepsOcrSpellingOfTheOverlap() {
         val f = SubtitleFusion()
         f.onOcr("Geralt of Rivia is", null, 1_000)
         val o = f.onAsr("jerald of rivia is not here today.", 2_000)
         // ASR nghe sai tên nhưng không ghép: chồng nhau quá ít để chắc chắn cùng một câu -> chờ OCR xác nhận
         assertTrue(o[0].kind == Kind.HOLD || o[0].kind == Kind.REPLACE)
+    }
+
+    @Test fun shortAsrTailWaitsForOcrThenFusesWithoutLosingLastWord() {
+        val f = SubtitleFusion()
+        f.onOcr("I know him", "Anna", 1_000)
+        val held = f.onAsr("I know him well.", 1_200)
+        assertEquals(listOf(Kind.HOLD), kinds(held))
+        assertTrue(f.poll(2_000).isEmpty())
+        val completed = f.poll(2_600)
+        assertEquals(listOf(Kind.REPLACE), kinds(completed))
+        assertEquals(Src.MIXED, completed[0].src)
+        assertEquals("Anna", completed[0].speaker)
+        assertEquals("I know him well.", completed[0].text)
+    }
+
+    @Test fun partialOcrRefreshDoesNotDiscardHeldAsrTail() {
+        val f = SubtitleFusion()
+        f.onOcr("I know him", "Anna", 1_000)
+        assertEquals(listOf(Kind.HOLD), kinds(f.onAsr("I know him well.", 1_200)))
+
+        // OCR quét lại nhưng phụ đề vẫn mới chỉ có phần đầu.
+        assertEquals(listOf(Kind.DROP), kinds(f.onOcr("I know him", "Anna", 1_400)))
+        assertTrue(f.poll(2_000).isEmpty())
+
+        // Hết thời gian chờ, phần ASR còn thiếu được ghép vào OCR.
+        val completed = f.poll(2_600)
+        assertEquals(listOf(Kind.REPLACE), kinds(completed))
+        assertEquals(Src.MIXED, completed.single().src)
+        assertEquals("Anna", completed.single().speaker)
+        assertEquals("I know him well.", completed.single().text)
+    }
+
+    @Test fun repeatedShortAsrTailCreatesOnlyOnePendingFusion() {
+        val f = SubtitleFusion()
+        f.onOcr("I know him", "Anna", 1_000)
+        assertEquals(listOf(Kind.HOLD), kinds(f.onAsr("I know him well.", 1_200)))
+        assertEquals(listOf(Kind.DROP), kinds(f.onAsr("I know him well.", 1_350)))
+        val completed = f.poll(2_600)
+        assertEquals(listOf(Kind.REPLACE), kinds(completed))
+        assertEquals("I know him well.", completed.single().text)
+    }
+
+    @Test fun shortAsrTailIsSupersededWhenOcrCompletesFirst() {
+        val f = SubtitleFusion()
+        f.onOcr("I know him", "Anna", 1_000)
+        assertEquals(listOf(Kind.HOLD), kinds(f.onAsr("I know him well.", 1_200)))
+        val completed = f.onOcr("I know him well.", "Anna", 1_500)
+        assertEquals(listOf(Kind.REPLACE), kinds(completed))
+        assertEquals("I know him well.", completed[0].text)
+        assertTrue(f.poll(3_000).isEmpty())
     }
 
     @Test fun tooShortOcrFragmentIsNotFused() {
@@ -168,6 +228,36 @@ class SubtitleFusionTest {
         f.onOcr(line, null, 1_000)
         f.onScreenEmpty(2_000)
         assertEquals(listOf(Kind.DROP), kinds(f.onOcr(line, null, 2_800)))
+    }
+
+    @Test fun asrDoesNotGuessSpeakerWhenSeveralOcrPartialsMatch() {
+        val f = SubtitleFusion()
+        f.onOcr("We need to leave before", "Anna", 1_000)
+        f.onOcr("We need to leave before", "Ben", 1_100)
+
+        val held = f.onAsr("We need to leave before they find us tonight.", 2_000)
+        assertEquals(listOf(Kind.HOLD), kinds(held))
+
+        val resolved = f.poll(4_000)
+        assertEquals(listOf(Kind.SHOW), kinds(resolved))
+        assertEquals(Src.ASR, resolved.single().src)
+        assertEquals(null, resolved.single().speaker)
+        assertEquals("We need to leave before they find us tonight.", resolved.single().text)
+    }
+
+    @Test fun delayedAsrDoesNotFuseIntoFirstOfSeveralSpeakerCandidates() {
+        val f = SubtitleFusion()
+        f.onOcr("Press X to continue", null, 1_000)
+        assertEquals(listOf(Kind.HOLD), kinds(
+            f.onAsr("We need to leave before they find us tonight.", 1_500)
+        ))
+        f.onOcr("We need to leave before", "Anna", 1_600)
+        f.onOcr("We need to leave before", "Ben", 1_700)
+
+        val resolved = f.poll(3_000)
+        assertEquals(listOf(Kind.SHOW), kinds(resolved))
+        assertEquals(Src.ASR, resolved.single().src)
+        assertEquals(null, resolved.single().speaker)
     }
 
     @Test fun vanishedOcrLineStillSuppressesTheHeardCopy() {

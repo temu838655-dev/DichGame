@@ -10,32 +10,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Những quy tắc thuần Kotlin được kiểm thử riêng: chỉ ghi nhớ câu đủ dài để giảm
- * nguy cơ áp một bản dịch phụ thuộc ngữ cảnh cho câu ngắn như "Yes", "No".
- */
-internal object LearnedTranslationRules {
-    private val whitespace = Regex("\\s+")
-    fun normalize(text: String): String = text.trim().replace(whitespace, " ").lowercase(Locale.ROOT)
-
-    fun key(game: String, lang: String, speaker: String?, ui: Boolean, source: String): String =
-        listOf(normalize(game), lang.lowercase(Locale.ROOT), if (ui) "menu" else "dialogue",
-            normalize(speaker.orEmpty()), normalize(source)).joinToString("\u0001")
-
-    /** Evict oldest automatically learned entry, never a correction made by the user. */
-    fun evictionKey(entries: Iterable<Pair<String, Boolean>>): String? =
-        entries.firstOrNull { !it.second }?.first
-
-    fun canRemember(source: String, vi: String): Boolean {
-        val src = source.trim()
-        val translated = vi.trim()
-        if (src.length !in 12..500 || translated.length !in 3..1400) return false
-        if (src.count { it.isLetter() } < 8) return false
-        if (src.contains('\u0000') || translated.contains('\u0000')) return false
-        return normalize(src) != normalize(translated)
-    }
-}
-
-/**
  * Bộ nhớ dịch AI lâu dài, lưu nội bộ theo hồ sơ game; không gửi dữ liệu tới server mới.
  * Khớp chính xác câu gốc + người nói + ngôn ngữ + loại phụ đề/menu, KHÔNG tìm gần đúng.
  * Dữ liệu được ghi bằng AtomicFile và ghi gom trên một luồng I/O.
@@ -190,10 +164,16 @@ object LearnedTranslations {
         }
     }
 
+    /** How many entries [clear] would remove for this game. */
+    fun autoCount(ctx: Context, profile: String, game: String): Int = synchronized(lock) {
+        data(ctx, profile).values.count { !it.manual && it.game.equals(game, ignoreCase = true) }
+    }
+
     fun clear(ctx: Context, profile: String, game: String) {
         synchronized(lock) {
             val map = data(ctx, profile)
-            val keys = map.values.filter { it.game.equals(game, ignoreCase = true) }.map { it.key }
+            val keys = LearnedTranslationRules.clearableKeys(
+                map.values.filter { it.game.equals(game, ignoreCase = true) }.map { it.key to it.manual })
             for (key in keys) map.remove(key)
             if (keys.isNotEmpty()) schedule(ctx, profile)
         }

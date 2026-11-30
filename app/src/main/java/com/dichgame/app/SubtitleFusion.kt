@@ -61,7 +61,13 @@ class SubtitleFusion(
         val it = pending.iterator()
         while (it.hasNext()) {
             val p = it.next()
-            if (relation(text, p.text) != Rel.NONE) { it.remove(); note("asr_xac_nhan_boi_ocr") }
+            val relation = relation(text, p.text)
+            // ASR dài hơn OCR nghĩa là màn hình mới chỉ xác nhận phần đầu.
+            // Giữ ASR chờ để poll() có thể ghép phần đuôi; chỉ xóa khi OCR đã đủ câu.
+            if (relation == Rel.SAME || relation == Rel.A_EXTENDS_B) {
+                it.remove()
+                note("asr_xac_nhan_boi_ocr")
+            }
         }
         for (s in shown) {
             if (speaker != null && s.speaker != null && !speaker.equals(s.speaker, ignoreCase = true)) continue
@@ -114,16 +120,52 @@ class SubtitleFusion(
     /** Một câu nhận dạng từ âm thanh (đã qua AsrGuard). */
     fun onAsr(text: String, now: Long): List<Out> {
         prune(now)
+        // Ưu tiên câu đã được OCR xác nhận đầy đủ: một phần đầu mơ hồ khác
+        // không được khiến bản ASR trùng hoàn chỉnh bị giữ lại rồi hiện lần hai.
+        val exactMatch = shown.firstOrNull { relation(text, it.text) == Rel.SAME }
+        if (exactMatch != null) {
+            exactMatch.at = now
+            note("asr_trung")
+            return listOf(Out(Kind.DROP, text, null, Src.ASR, "đã có bản đầy đủ"))
+        }
+        // ASR không có nhãn người nói. Nếu cùng một phần đầu đang gắn với nhiều
+        // nhân vật khác nhau, không được ghép tùy tiện vào phần tử đầu tiên.
+        val prefixMatches = shown.filter { s ->
+            s.src == Src.OCR && relation(text, s.text) == Rel.A_EXTENDS_B &&
+                isPrefixExtension(s.text, text)
+        }
+        val candidateSpeakers = prefixMatches.map { it.speaker?.trim()?.lowercase(Locale.ROOT) }.distinct()
+        if (candidateSpeakers.size > 1) {
+            if (pending.any { relation(text, it.text) != Rel.NONE }) {
+                note("asr_trung_cho")
+                return listOf(Out(Kind.DROP, text, null, Src.ASR, "câu ASR này đang chờ"))
+            }
+            pending.add(Pending(text, now + confirmHoldMs))
+            note("asr_cho_nguoi_noi_mo_ho")
+            return listOf(Out(Kind.HOLD, text, null, Src.ASR, "nhiều người nói có cùng phần đầu; không đoán người nói"))
+        }
         for (s in shown) {
             val r = relation(text, s.text)
             if (r == Rel.NONE) continue
-            if (s.src == Src.OCR && r == Rel.A_EXTENDS_B && s.speaker == null && extendsEnough(s.text, text)) {
-                // OCR mới đọc được nửa câu, ASR nghe đủ: ghép
-                val fused = fuse(s.text, text)
-                shown.remove(s)
-                shown.add(Seen(fused, s.speaker, Src.MIXED, now))
-                note("ghep_ocr_asr")
-                return listOf(Out(Kind.REPLACE, fused, s.speaker, Src.MIXED, "OCR đọc được nửa đầu, ASR nghe phần còn lại"))
+            if (s.src == Src.OCR && r == Rel.A_EXTENDS_B && isPrefixExtension(s.text, text)) {
+                if (extendsEnough(s.text, text)) {
+                    // OCR mới đọc được phần đầu, ASR nghe đủ: ghép và giữ tên người nói từ OCR.
+                    val fused = fuse(s.text, text)
+                    shown.remove(s)
+                    shown.add(Seen(fused, s.speaker, Src.MIXED, now))
+                    note("ghep_ocr_asr")
+                    return listOf(Out(Kind.REPLACE, fused, s.speaker, Src.MIXED, "OCR đọc được phần đầu, ASR nghe phần còn lại"))
+                }
+                // ASR chỉ nghe thêm một từ: chờ OCR hoàn tất, không vứt phần đuôi.
+                // Không tạo nhiều mục chờ cho cùng một câu khi ASR phát lại ở các khung liên tiếp.
+                if (pending.any { relation(text, it.text) != Rel.NONE }) {
+                    note("asr_trung_cho")
+                    return listOf(Out(Kind.DROP, text, null, Src.ASR, "câu ASR này đang chờ OCR"))
+                }
+                // Nếu OCR không cập nhật, poll() chỉ ghép khi phần trùng khớp chính xác từ đầu.
+                pending.add(Pending(text, now + confirmHoldMs))
+                note("asr_cho_ocr_mo_rong_ngan")
+                return listOf(Out(Kind.HOLD, text, null, Src.ASR, "chờ OCR xác nhận phần đuôi ngắn"))
             }
             s.at = now
             note("asr_trung")
@@ -151,9 +193,31 @@ class SubtitleFusion(
             val p = it.next()
             if (now < p.deadline) continue
             it.remove()
-            shown.add(Seen(p.text, null, Src.ASR, now))
-            note("asr_hien_sau_cho")
-            out.add(Out(Kind.SHOW, p.text, null, Src.ASR, "OCR không có câu này"))
+            val ocrMatches = shown.filter { s ->
+                s.src == Src.OCR && relation(p.text, s.text) == Rel.A_EXTENDS_B &&
+                    OcrGuard.key(p.text).startsWith(OcrGuard.key(s.text))
+            }
+            val candidateSpeakers = ocrMatches.map { it.speaker?.trim()?.lowercase(Locale.ROOT) }.distinct()
+            // Nếu hết thời gian chờ mà vẫn có nhiều nhân vật phù hợp, hiện câu ASR
+            // không gắn tên thay vì gán nhầm lời thoại cho người đầu tiên trong danh sách.
+            if (candidateSpeakers.size > 1) {
+                shown.add(Seen(p.text, null, Src.ASR, now))
+                note("asr_hien_nguoi_noi_mo_ho")
+                out.add(Out(Kind.SHOW, p.text, null, Src.ASR, "không thể xác định người nói từ OCR"))
+                continue
+            }
+            val ocr = ocrMatches.firstOrNull()
+            if (ocr != null) {
+                val fused = fuse(ocr.text, p.text)
+                shown.remove(ocr)
+                shown.add(Seen(fused, ocr.speaker, Src.MIXED, now))
+                note("ghep_ocr_asr_cho")
+                out.add(Out(Kind.REPLACE, fused, ocr.speaker, Src.MIXED, "OCR không cập nhật, ASR xác nhận phần đuôi"))
+            } else {
+                shown.add(Seen(p.text, null, Src.ASR, now))
+                note("asr_hien_sau_cho")
+                out.add(Out(Kind.SHOW, p.text, null, Src.ASR, "OCR không có câu này"))
+            }
         }
         return out
     }
@@ -192,6 +256,13 @@ class SubtitleFusion(
         if (long.length < short.length) return false
         val head = long.take(short.length)
         return OcrGuard.similarity(head, short) >= 0.86f
+    }
+
+    /** Chỉ ghép khi đoạn OCR nằm ở đầu câu ASR; fuse() không áp dụng cho đoạn trùng ở giữa câu. */
+    private fun isPrefixExtension(ocr: String, asr: String): Boolean {
+        val a = OcrGuard.key(ocr)
+        val b = OcrGuard.key(asr)
+        return a.isNotEmpty() && b.length > a.length && b.startsWith(a)
     }
 
     /** Phần mở rộng đủ dài để tin chắc là cùng một câu và có thêm nội dung: thêm ít nhất 2 từ (hoặc 3 ký tự CJK). */

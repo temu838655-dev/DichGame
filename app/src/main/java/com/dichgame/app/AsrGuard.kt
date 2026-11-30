@@ -34,7 +34,33 @@ object AsrGuard {
         "gracias", "merci", "danke", "obrigado", "grazie", "ありがとう", "ありがとうございました", "はい", "ええ", "うん", "谢谢", "謝謝", "你好", "감사합니다", "네", "спасибо", "да",
     )
 
-    private val TAG = Regex("\\[[^\\]]{0,40}]|\\([^)]{0,40}\\)|【[^】]{0,40}】|（[^）]{0,40}）|\\*[^*]{1,40}\\*|[♪♫♬]+")
+    /** Lời thoại nhận dạng được không bao giờ nằm trong ngoặc vuông hay dấu sao: đó luôn là nhãn âm thanh. */
+    private val BRACKET_TAG = Regex("\\[[^\\]]{0,60}]|【[^】]{0,60}】|\\*[^*]{1,60}\\*|[♪♫♬]+")
+    /** Ngoặc tròn có thể là lời thật ("I will (not) go"), chỉ bỏ khi bên trong là mô tả âm thanh. */
+    private val PAREN = Regex("\\(([^()]{0,60})\\)|（([^（）]{0,60})）")
+    private val NOISE_WORDS = setOf(
+        "music", "applause", "laugh", "laughs", "laughing", "laughter", "chuckle", "chuckles", "chuckling",
+        "sigh", "sighs", "sighing", "gasp", "gasps", "gasping", "grunt", "grunts", "grunting", "groan", "groans", "groaning",
+        "scream", "screams", "screaming", "cough", "coughs", "coughing", "cheering", "clapping", "gunfire", "gunshot",
+        "gunshots", "explosion", "explosions", "footsteps", "silence", "blank", "inaudible", "unintelligible",
+        "speaking", "foreign", "sound", "sounds", "noise", "noises", "playing", "singing", "breathing", "panting",
+        "crying", "sobbing", "whispering", "indistinct", "chatter", "static", "beeping", "ringing", "creaks",
+        "creaking", "thud", "whistling", "humming", "roaring", "growling",
+    )
+    private val NOISE_CJK = listOf("音楽", "拍手", "笑", "音乐", "掌声", "음악", "박수", "웃음")
+
+    private fun describesSound(inside: String): Boolean =
+        NOISE_CJK.any { inside.contains(it) } ||
+            inside.lowercase().split(Regex("[^\\p{L}]+")).any { it in NOISE_WORDS }
+
+    /** Bỏ nhãn âm thanh; trả chuỗi rỗng nếu cả đoạn chỉ gồm nhãn. */
+    private fun stripSoundTags(text: String): String {
+        val noBrackets = BRACKET_TAG.replace(text, " ")
+        if (PAREN.replace(noBrackets, " ").none { it.isLetterOrDigit() }) return ""
+        return PAREN.replace(noBrackets) { m ->
+            if (describesSound(m.groupValues[1] + m.groupValues[2])) " " else m.value
+        }.replace(Regex("\\s+"), " ").trim()
+    }
     private val SENTENCE = Regex("(?<=[.!?。！？…])\\s+")
 
     /** Âm lượng dưới mức này coi như gần im lặng. */
@@ -44,7 +70,7 @@ object AsrGuard {
         var t = raw.replace(Regex("\\s+"), " ").trim()
         if (t.isEmpty()) return Verdict(false, t, "trống")
         // nhãn âm thanh và ký hiệu nhạc: [Music], (gunfire), *sighs*, ♪
-        val untagged = TAG.replace(t, " ").replace(Regex("\\s+"), " ").trim()
+        val untagged = stripSoundTags(t)
         if (untagged != t) {
             if (untagged.none { it.isLetterOrDigit() }) return Verdict(false, t, "nhãn âm thanh")
             t = untagged

@@ -30,12 +30,13 @@ class PhoneAudioCapture(
     private val projection: MediaProjection?,
     private val queue: GameAudioPcmQueue,
     private val allowMic: Boolean,
-    /** "system", "mic", "mic-fallback", "none:permission", "none:system", "none:mic". Gọi từ luồng thu âm. */
+    /** "system", "mic", "mic-fallback", "none:permission", "none:system", "none:mic", "none:lost". Gọi từ luồng thu âm. */
     private val onMode: (String) -> Unit,
 ) {
     companion object {
         const val RATE = 16_000
         private const val FRAME = 640 // 40 ms
+        private const val MAX_READ_ERRORS = 100 // khoảng 5 giây
         const val BLOCKED_AFTER_MS = 12_000L
     }
 
@@ -85,8 +86,10 @@ class PhoneAudioCapture(
                 mode = "mic"; onMode("mic-fallback")
                 blocked = loop(rec, false)
             }
+            if (running) onMode("none:lost")
         } catch (_: Throwable) {
             // lỗi âm thanh không được làm hỏng phần dịch chữ
+            if (running) runCatching { onMode("none:lost") }
         } finally {
             mode = "none"
             runCatching { rec?.stop() }
@@ -102,9 +105,15 @@ class PhoneAudioCapture(
         var silentPlayingMs = 0L
         var frames = 0
         var playing = false
+        var readErrors = 0
         while (running) {
             val n = rec.read(buf, 0, buf.size)
-            if (n < 0) { if (!running) break; try { Thread.sleep(50) } catch (_: InterruptedException) { break }; if (n == AudioRecord.ERROR_DEAD_OBJECT) break; continue }
+            if (n < 0) {
+                if (!running || n == AudioRecord.ERROR_DEAD_OBJECT || ++readErrors >= MAX_READ_ERRORS) break
+                try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+                continue
+            }
+            readErrors = 0
             if (n == 0) continue
             queue.offer(if (n == buf.size) buf else buf.copyOf(n), RATE, 1)
             if (!system) continue

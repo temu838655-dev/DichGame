@@ -197,10 +197,11 @@ class PackActivity : Activity() {
                 learnedCard.addView(Ui.button(this@PackActivity, "Tìm câu đã nhớ (gốc hoặc tiếng Việt)") {
                     searchLearnedTranslations()
                 }, Ui.lpm(this@PackActivity, 2, 5))
-                learnedCard.addView(Ui.button(this@PackActivity, "Xóa toàn bộ $learned câu dịch đã nhớ") {
+                val auto = LearnedTranslations.autoCount(this@PackActivity, p.profile, name)
+                if (auto > 0) learnedCard.addView(Ui.button(this@PackActivity, "Xóa $auto câu AI đã tự nhớ") {
                     AlertDialog.Builder(this@PackActivity, R.style.DgDialog)
                         .setTitle("Xóa bộ nhớ dịch của ${p.profile}?")
-                        .setMessage("Chỉ xóa câu do AI tự ghi nhớ. Không xóa gói Việt hóa đã nhập, từ điển hoặc giọng nhân vật.")
+                        .setMessage("Chỉ xóa câu do AI tự ghi nhớ. Giữ nguyên câu bạn đã sửa tay, dữ liệu game, từ điển và giọng nhân vật.")
                         .setPositiveButton("Xóa bộ nhớ") { _, _ ->
                             LearnedTranslations.clear(this@PackActivity, p.profile, name)
                             render()
