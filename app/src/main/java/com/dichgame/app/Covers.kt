@@ -217,7 +217,8 @@ class CoverView(c: Context, private val title: String) : View(c) {
     private var backdrop: Bitmap? = null
     var chosen = false
         set(v) { field = v; invalidate() }
-    var vietHoa = false
+    /** Nhãn đỏ góc trên trái, ví dụ "Việt hóa"; null thì không vẽ. */
+    var badge: String? = null
         set(v) { field = v; invalidate() }
 
     private val d = resources.displayMetrics.density
@@ -256,23 +257,34 @@ class CoverView(c: Context, private val title: String) : View(c) {
             }
         } else poster(cv, w, h)
         cv.restore()
-        if (vietHoa) {
-            tp.textSize = 9.5f * d
-            tp.color = Color.parseColor("#2A1A08")
-            val label = "VIỆT HÓA"
-            val tw = tp.measureText(label)
-            tmp.set(6f * d, h - 23f * d, 6f * d + tw + 12f * d, h - 6f * d)
-            p.shader = LinearGradient(tmp.left, 0f, tmp.right, 0f, Ui.GOLD, Ui.GOLD2, Shader.TileMode.CLAMP)
-            cv.drawRoundRect(tmp, 9f * d, 9f * d, p)
-            p.shader = null
-            cv.drawText(label, tmp.centerX(), tmp.bottom - 5f * d, tp)
+        badge?.let { label ->
+            tp.textSize = 11f * d
+            tp.color = Color.WHITE
+            // ô hẹp thì nhãn vẫn chừa chỗ cho dấu chọn bên phải
+            val tw = minOf(tp.measureText(label), w - 46f * d)
+            if (tw < tp.measureText(label)) tp.textSize *= tw / tp.measureText(label)
+            tmp.set(6f * d, 7f * d, 6f * d + tw + 12f * d, 28f * d)
+            p.style = Paint.Style.FILL
+            p.color = BADGE_RED
+            cv.drawRoundRect(tmp, 11f * d, 11f * d, p)
+            cv.drawText(label, tmp.centerX(), tmp.centerY() - (tp.descent() + tp.ascent()) / 2f, tp)
         }
         if (chosen) {
             p.style = Paint.Style.STROKE
             p.strokeWidth = 3f * d
-            p.color = Ui.GOLD
+            p.color = SELECT_GOLD
             tmp.set(1.5f * d, 1.5f * d, w - 1.5f * d, h - 1.5f * d)
             cv.drawRoundRect(tmp, r, r, p)
+            p.style = Paint.Style.FILL
+            val cx = w - 18f * d
+            val cy = 18f * d
+            cv.drawCircle(cx, cy, 11f * d, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.4f * d
+            p.strokeCap = Paint.Cap.ROUND
+            p.color = Color.parseColor("#2A1A08")
+            cv.drawLine(cx - 4.5f * d, cy, cx - 1.5f * d, cy + 3.5f * d, p)
+            cv.drawLine(cx - 1.5f * d, cy + 3.5f * d, cx + 5f * d, cy - 3.5f * d, p)
             p.style = Paint.Style.FILL
         }
     }
@@ -317,5 +329,10 @@ class CoverView(c: Context, private val title: String) : View(c) {
         cv.drawText(initials, w / 2f, h * 0.55f, tp)
         p.color = 0x66FFFFFF
         cv.drawRect(w * 0.34f, h * 0.62f, w * 0.66f, h * 0.62f + 2f * d, p)
+    }
+
+    companion object {
+        val SELECT_GOLD = Color.parseColor("#FFD99A")
+        val BADGE_RED = Color.parseColor("#F26B6B")
     }
 }

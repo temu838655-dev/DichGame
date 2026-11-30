@@ -601,8 +601,11 @@ class SettingsActivity : Activity() {
                     SUi.fieldDialog(a, "Game đang chơi", "vd: Alan Wake 2, kinh dị", p.game) { v -> p.game = v; render() }
                 })
                 addView(SUi.whiteButton(a, "Chọn trong Kho game") {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(Intent(a, KhoGameActivity::class.java), 7)
+                    // mở từ Kho game thì quay lại đúng màn đó, không chồng thêm một Kho game nữa
+                    if (intent.getBooleanExtra("fromKho", false)) finish() else {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent(a, KhoGameActivity::class.java), 7)
+                    }
                 }, Ui.lpm(a, 4, 12).apply { leftMargin = dp(16); rightMargin = dp(16) })
                 addView(Ui.tv(a, "Việt hóa và dịch theo game (giữ đúng tên, xưng hô nhân vật) khi dùng bộ dịch AI.", 13f, Ui.SUB).apply {
                     setPadding(dp(16), 0, dp(16), dp(14))
@@ -619,15 +622,20 @@ class SettingsActivity : Activity() {
                     addView(SUi.textRow(a, "Sửa prompt riêng") { promptDialog() })
                 }
             }
-            note("Phong cách và prompt riêng áp dụng cho dịch AI; dịch trên máy không hỗ trợ prompt nhưng vẫn dùng gói Việt hoá. Mỗi hồ sơ lưu vùng quét riêng.")
+            note("Phong cách và prompt riêng áp dụng cho dịch AI; dịch trên máy không hỗ trợ prompt nhưng vẫn dùng bộ nhớ dịch. Mỗi hồ sơ lưu vùng quét riêng.")
 
             val terms = p.glossary.lines().count { it.contains("=") }
             group(null, 0, 16) {
-                addView(Ui.navRow(a, null, "Gói Việt hoá",
+                addView(Ui.navRow(a, null, "Bộ nhớ dịch",
                     (if (p.packOn) "Đang dùng gói có sẵn của game" else "Gói có sẵn đang tắt") + (if (terms > 0) " · $terms thuật ngữ của bạn" else "") +
                         ". Giữ đúng tên riêng, xưng hô, nhịp và cảm xúc nhân vật.") {
                     startActivity(Intent(a, PackActivity::class.java))
                 })
+            }
+
+            group(null, 0, 16) {
+                toggle("Tải ảnh bìa game", "Chỉ gửi tên game tới Steam và Wikipedia để lấy ảnh. Tắt thì Kho game dùng ảnh vẽ sẵn.",
+                    p.covers) { p.covers = it }
             }
         }
     }

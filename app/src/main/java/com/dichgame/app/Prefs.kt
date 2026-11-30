@@ -172,8 +172,9 @@ class Prefs(ctx: Context) {
                 sp.edit().putString("selected_platform_$profile", safe).apply()
         }
 
+    /** Tự tải dữ liệu cộng đồng của game đang chơi; bật sẵn, người dùng tắt được. */
     var autoPackRefresh: Boolean
-        get() = sp.getBoolean("auto_pack_refresh", false)
+        get() = sp.getBoolean("auto_pack_refresh", true)
         set(v) = sp.edit().putBoolean("auto_pack_refresh", v).apply()
 
     var autoCloudFallback: Boolean
@@ -487,6 +488,11 @@ class Prefs(ctx: Context) {
         val n = name.trim()
         if (n.isEmpty()) return
         val l = (listOf(n) + played.filter { it != n }).take(30)
+        sp.edit().putString("played", JSONArray(l).toString()).apply()
+    }
+    /** Chỉ bỏ khỏi danh sách "Đã chơi"; hồ sơ và bộ nhớ dịch của game được giữ. */
+    fun removePlayed(name: String) {
+        val l = played.filter { it != name.trim() }
         sp.edit().putString("played", JSONArray(l).toString()).apply()
     }
     /** Cỡ chữ phụ đề, phần trăm so với cỡ gốc (50..200). */

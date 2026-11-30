@@ -5,19 +5,21 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 
 /**
- * Gói Việt hoá: bật tắt gói có sẵn của game, dịch theo cảm xúc và nhịp nhân vật, sửa từ điển và thẻ nhân vật,
- * nhập gói của cộng đồng từ file hoặc link, và lưu gói của mình ra file để chia sẻ.
+ * Bộ nhớ dịch của game đang chọn: dữ liệu cộng đồng đã tải, câu lưu trên máy và câu AI đã nhớ,
+ * cùng gói thuật ngữ có sẵn, từ điển, thẻ nhân vật và giọng nhân vật.
  */
 class PackActivity : Activity() {
     private lateinit var p: Prefs
     private var voicePreview: Speaker? = null
-    private var linkBusy = false
+    private var syncing = false
+    private var syncMessage: Pair<Pair<String, String>, String>? = null
+    private var resumedOnce = false
 
     override fun onDestroy() {
         voicePreview?.shutdown()
@@ -25,28 +27,18 @@ class PackActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Bước 1 của "Ghép 2 file": file chữ gốc đã chọn, chờ file Việt hoá. */
-    private var origName = ""
-    private var origText: String? = null
-    private var fileScope: Pair<String, String>? = null
     private fun scope(): Pair<String, String> = p.profile to PackStore.gameName(p)
-    private fun requireScope(expected: Pair<String, String>?) {
-        require(expected != null && expected == scope()) { "Game đã thay đổi. Hãy chọn lại file cho đúng game." }
-    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         render()
-        if (b?.containsKey("file_profile") == true) {
-            fileScope = b.getString("file_profile").orEmpty() to b.getString("file_game").orEmpty()
-        }
-        // mở từ Kho game ("Nhập file Việt hoá của game này"): hỏi luôn cách nhập
-        if (b == null && intent.getBooleanExtra("import", false)) importMenu()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        fileScope?.let { outState.putString("file_profile", it.first); outState.putString("file_game", it.second) }
-        super.onSaveInstanceState(outState)
+    override fun onResume() {
+        super.onResume()
+        // quay lại từ Kho game: game đang chọn có thể đã đổi
+        if (resumedOnce) render()
+        resumedOnce = true
     }
 
     private fun render() {
@@ -54,41 +46,24 @@ class PackActivity : Activity() {
         val name = PackStore.gameName(p)
         val genre = Catalog.genreOf(name).ifEmpty { p.game.substringAfter(',', "").trim() }
         val (bt, bc, bl) = PackStore.builtinCounts(name, genre)
-        screen("Gói Việt hoá") {
+        screen("Bộ nhớ dịch") {
             put(Ui.tv(this@PackActivity,
-                "Gói Việt hoá giữ cho bản dịch dùng đúng một cách gọi tên riêng, xưng hô và giọng từng nhân vật, thay vì để máy dịch tự do. " +
-                    "Áp dụng cả khi dịch bằng AI và khi dịch trên máy.", 13f, Ui.SUB), 0, 12)
+                "Mỗi game có bộ nhớ dịch riêng: dữ liệu cộng đồng đã tải, câu bạn tự sửa và câu AI đã nhớ. " +
+                    "Câu khớp với chữ trên màn hình được dùng lại. Từ điển và thẻ nhân vật giữ tên riêng, xưng hô cho nhất quán.",
+                13f, Ui.SUB), 0, 12)
 
-            // Gói có sẵn
-            val a = Ui.card(this@PackActivity)
-            a.addView(Ui.section(this@PackActivity, "👑", "Gói có sẵn"))
-            a.addView(Ui.tv(this@PackActivity, "Hồ sơ: ${p.profile}\nGame: " + (name.ifEmpty { "chưa chọn (chọn trong Kho game)" }), 14f, Ui.TEXT))
-            a.addView(Ui.tv(this@PackActivity,
-                "Có sẵn: $bt thuật ngữ, $bc nhân vật, $bl câu thông báo chuẩn" + if (name.isNotEmpty() && !VietHoa.hasSpecific(name)) "\nGame này chưa có gói riêng, đang dùng gói theo thể loại và gói chung." else "",
-                13f, Ui.SUB), Ui.lpm(this@PackActivity, 6, 10))
-            a.addView(Ui.switchRow(this@PackActivity, "Dùng gói có sẵn", "Tắt thì chỉ dùng từ điển và thẻ nhân vật do bạn tự nhập.", p.packOn) { p.packOn = it })
-            put(a, 0, 12)
-
-            // Cảm xúc
-            val e = Ui.card(this@PackActivity)
-            e.addView(Ui.section(this@PackActivity, "🎭", "Cảm xúc và tiết tấu"))
-            e.addView(Ui.switchRow(this@PackActivity, "Dịch theo cảm xúc và nhịp nhân vật",
-                "AI nhận ra ai đang nói và họ giận, sợ, buồn hay mỉa mai, rồi chọn từ ngữ, xưng hô và nhịp câu (dồn dập hay chậm rãi) cho đúng. Dịch trên máy thì đoán qua dấu câu và chữ in hoa.", p.emoTr) { p.emoTr = it })
-            e.addView(Ui.switchRow(this@PackActivity, "Hiện nhãn cảm xúc", "Dòng nhỏ có màu phía trên phụ đề, ví dụ \"giận dữ · nhanh\" (trên điện thoại).", p.emoLabel) { p.emoLabel = it }, Ui.lpm(this@PackActivity, 10, 0))
-            e.addView(Ui.tv(this@PackActivity, "Muốn giọng đọc đổi theo cảm xúc, bật \"Đọc theo cảm xúc\" trong Cài đặt › Giọng đọc.", 12f, Ui.SUB), Ui.lpm(this@PackActivity, 8, 0))
-            put(e, 0, 12)
+            put(communityDataCard(name), 0, 12)
 
             // Của bạn
             val terms = p.glossary.lines().count { it.contains('=') }
             val cast = p.cast.lines().count { it.contains('=') }
-            val lines = PackStore.lineCount(this@PackActivity, p.profile)
             val localLines = PackStore.localLines(this@PackActivity, p.profile)
             val m = Ui.card(this@PackActivity)
             m.addView(Ui.section(this@PackActivity, "✏️", "Của bạn · ${p.profile}"))
             m.addView(Ui.tv(this@PackActivity,
-                "$terms thuật ngữ · $cast nhân vật · ${localLines.size} câu lưu trên máy · $lines câu có thể tra (gồm Cloud). Bản của bạn luôn được ưu tiên hơn gói có sẵn.",
+                "$terms thuật ngữ · $cast nhân vật · ${localLines.size} câu lưu trên máy. Bản của bạn luôn được ưu tiên hơn dữ liệu cộng đồng và gói có sẵn.",
                 13f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 10))
-            if (localLines.isNotEmpty()) m.addView(Ui.button(this@PackActivity, "Xem / sửa câu thoại đã nhập (${localLines.size})") {
+            if (localLines.isNotEmpty()) m.addView(Ui.button(this@PackActivity, "Xem / sửa câu lưu trên máy (${localLines.size})") {
                 reviewPackLines()
             }, Ui.lpm(this@PackActivity, 0, 8))
             m.addView(Ui.button(this@PackActivity, "Sửa từ điển (gốc = tiếng Việt)") {
@@ -97,85 +72,22 @@ class PackActivity : Activity() {
             m.addView(Ui.button(this@PackActivity, "Sửa thẻ nhân vật") {
                 editDialog("Thẻ nhân vật · ${p.profile}", "Tên = nam/nữ; giọng: tên Việt; nhịp: chậm/vừa/nhanh", "Ví dụ:\nJason = nam; giọng: Hùng; ít lời; nhịp: chậm\nLucia = nữ; giọng: Mai; bộc trực; nhịp: nhanh\nBạn có thể bỏ \"giọng: ...\" để app tự dùng giọng nam/nữ trong Cài đặt.", p.cast) { p.cast = it }
             }, Ui.lpm(this@PackActivity, 8, 0))
-            if (lines > 0) m.addView(Ui.button(this@PackActivity, "Xóa $lines câu thoại đã nhập") {
-                AlertDialog.Builder(this@PackActivity, R.style.DgDialog)
-                    .setMessage("Xóa các câu thoại đã nhập cho hồ sơ ${p.profile}? Gói có sẵn không bị ảnh hưởng.")
-                    .setPositiveButton("Xóa") { _, _ -> PackStore.deleteLines(this@PackActivity, p.profile); render() }
-                    .setNegativeButton("Hủy", null).show()
-            }, Ui.lpm(this@PackActivity, 8, 0))
-            put(m, 0, 12)
-
-            // Đóng góp cộng đồng: bản nháp và báo lỗi chỉ lưu trên máy, không giả vờ đã gửi lên máy chủ.
-            val communityDrafts = CommunityLocalStore.drafts(this@PackActivity, p.profile, name)
-            val communityReports = CommunityLocalStore.reports(this@PackActivity, p.profile, name)
-            val community = Ui.card(this@PackActivity)
-            community.addView(Ui.section(this@PackActivity, "🤝", "Đóng góp cộng đồng"))
-            community.addView(Ui.tv(this@PackActivity,
-                "Gửi bản dịch và báo câu sai để chuẩn bị đóng góp cho kho chung. Hiện tại dữ liệu được lưu riêng trên thiết bị; chưa gửi lên máy chủ và chưa được tính là VERIFIED.",
-                12.5f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 8))
-            community.addView(Ui.tv(this@PackActivity,
-                "${communityDrafts.size} bản nháp · ${communityReports.size} báo lỗi · Game: " + name.ifBlank { "chưa chọn" },
-                13f, Ui.TEXT), Ui.lpm(this@PackActivity, 0, 8))
-            community.addView(Ui.button(this@PackActivity, "＋  Soạn bản dịch đóng góp") { addCommunityDraft() })
-            community.addView(Ui.button(this@PackActivity, "⚑  Báo câu dịch sai") { addCommunityReport() }, Ui.lpm(this@PackActivity, 8, 0))
-            if (communityDrafts.isNotEmpty()) community.addView(Ui.button(this@PackActivity, "Xem bản nháp (${communityDrafts.size})") {
-                showCommunityDrafts()
-            }, Ui.lpm(this@PackActivity, 8, 0))
-            if (communityReports.isNotEmpty()) community.addView(Ui.button(this@PackActivity, "Xem báo lỗi đã lưu (${communityReports.size})") {
-                showCommunityReports()
-            }, Ui.lpm(this@PackActivity, 8, 0))
-            put(community, 0, 12)
-
-            val cloud = PackStore.cloudInfo(this@PackActivity, p.profile, name)
-            val cloudCard = Ui.card(this@PackActivity)
-            cloudCard.addView(Ui.section(this@PackActivity, "☁", "Kho Cloud · offline"))
-            cloudCard.addView(Ui.tv(this@PackActivity,
-                if (cloud == null) "Chưa có kho Cloud cho game đang chọn."
-                else "Phiên bản ${cloud.version} đã lưu trên máy. Khi mất mạng vẫn dùng được. Bản nhập tay được ưu tiên.",
-                13f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 8))
-            cloudCard.addView(Ui.button(this@PackActivity, "Địa chỉ danh mục Cloud") {
-                val field = android.widget.EditText(this@PackActivity).apply {
-                    setSingleLine(true)
-                    setText(p.packCatalogUrl)
-                    hint = "https://.../catalog.json"
-                }
-                AlertDialog.Builder(this@PackActivity, R.style.DgDialog)
-                    .setTitle("Danh mục Việt hóa HTTPS")
-                    .setView(field)
-                    .setPositiveButton("Lưu") { _, _ ->
-                        val value = field.text.toString().trim()
-                        val valid = value.isEmpty() || runCatching {
-                            val u = java.net.URL(value)
-                            u.protocol == "https" && u.host.isNotBlank() && u.userInfo == null && u.ref == null
-                        }.getOrDefault(false)
-                        if (valid) p.packCatalogUrl = value
-                        else android.widget.Toast.makeText(this@PackActivity, "Link HTTPS không hợp lệ", android.widget.Toast.LENGTH_SHORT).show()
-                        render()
-                    }.setNegativeButton("Hủy", null).show()
-            })
-            cloudCard.addView(Ui.switchRow(this@PackActivity, "Tự kiểm tra kho Cloud",
-                "Tìm nguồn trong danh mục hoặc kiểm tra nguồn đã lưu khi chơi, mỗi 30 phút. Không xóa kho offline khi lỗi mạng.",
-                p.autoPackRefresh) { p.autoPackRefresh = it })
-            cloudCard.addView(Ui.button(this@PackActivity, if (linkBusy) "Đang tải…" else if (cloud?.source != null) "Kiểm tra bản Cloud mới" else "Nhập link gói Cloud") {
-                val source = cloud?.source
-                if (source != null) downloadLink(source) else linkDialog()
-            })
-            if (cloud != null) cloudCard.addView(Ui.button(this@PackActivity, "Xóa riêng kho Cloud") {
+            if (localLines.isNotEmpty()) m.addView(Ui.button(this@PackActivity, "Xóa ${localLines.size} câu lưu trên máy") {
                 val expected = scope()
                 AlertDialog.Builder(this@PackActivity, R.style.DgDialog)
-                    .setMessage("Chỉ xóa kho Cloud đã tải của game này. Giữ nguyên các câu nhập tay và bộ nhớ AI.")
-                    .setPositiveButton("Xóa kho Cloud") { _, _ ->
-                        if (scope() == expected) PackStore.deleteCloud(this@PackActivity, expected.first, expected.second)
+                    .setMessage("Xóa ${localLines.size} câu lưu trên máy của hồ sơ ${p.profile}? Dữ liệu cộng đồng, bộ nhớ AI và gói có sẵn được giữ.")
+                    .setPositiveButton("Xóa") { _, _ ->
+                        if (scope() == expected) PackStore.deleteLocalLines(this@PackActivity, expected.first)
                         render()
                     }
                     .setNegativeButton("Hủy", null).show()
             }, Ui.lpm(this@PackActivity, 8, 0))
-            put(cloudCard, 0, 12)
+            put(m, 0, 12)
 
-            // Bộ nhớ dịch AI lưu trên thiết bị theo hồ sơ, tách khỏi gói Việt hóa nhập tay.
+            // Câu AI đã dịch, lưu trên thiết bị theo hồ sơ và game.
             val learned = LearnedTranslations.count(this@PackActivity, p.profile, name)
             val learnedCard = Ui.card(this@PackActivity)
-            learnedCard.addView(Ui.section(this@PackActivity, "🧠", "Bộ nhớ dịch theo game"))
+            learnedCard.addView(Ui.section(this@PackActivity, "🧠", "Câu AI đã nhớ"))
             if (name.isBlank()) learnedCard.addView(Ui.tv(this@PackActivity,
                 "Hãy chọn game ở Kho game để bộ nhớ không bị trộn giữa các trò chơi.",
                 12.5f, Ui.DANGER), Ui.lpm(this@PackActivity, 2, 6))
@@ -214,6 +126,25 @@ class PackActivity : Activity() {
                     "app không tự lưu lời thoại ngắn, dễ phụ thuộc ngữ cảnh.",
                 12f, Ui.SUB), Ui.lpm(this@PackActivity, 9, 0))
             put(learnedCard, 0, 12)
+
+            // Gói có sẵn
+            val a = Ui.card(this@PackActivity)
+            a.addView(Ui.section(this@PackActivity, "📚", "Gói có sẵn"))
+            a.addView(Ui.tv(this@PackActivity, "Hồ sơ: ${p.profile}\nGame: " + (name.ifEmpty { "chưa chọn (chọn trong Kho game)" }), 14f, Ui.TEXT))
+            a.addView(Ui.tv(this@PackActivity,
+                "Có sẵn: $bt thuật ngữ, $bc nhân vật, $bl câu thông báo chuẩn" + if (name.isNotEmpty() && !VietHoa.hasSpecific(name)) "\nGame này chưa có gói riêng, đang dùng gói theo thể loại và gói chung." else "",
+                13f, Ui.SUB), Ui.lpm(this@PackActivity, 6, 10))
+            a.addView(Ui.switchRow(this@PackActivity, "Dùng gói có sẵn", "Tắt thì chỉ dùng từ điển và thẻ nhân vật do bạn tự nhập.", p.packOn) { p.packOn = it })
+            put(a, 0, 12)
+
+            // Cảm xúc
+            val e = Ui.card(this@PackActivity)
+            e.addView(Ui.section(this@PackActivity, "🎭", "Cảm xúc và tiết tấu"))
+            e.addView(Ui.switchRow(this@PackActivity, "Dịch theo cảm xúc và nhịp nhân vật",
+                "AI nhận ra ai đang nói và họ giận, sợ, buồn hay mỉa mai, rồi chọn từ ngữ, xưng hô và nhịp câu (dồn dập hay chậm rãi) cho đúng. Dịch trên máy thì đoán qua dấu câu và chữ in hoa.", p.emoTr) { p.emoTr = it })
+            e.addView(Ui.switchRow(this@PackActivity, "Hiện nhãn cảm xúc", "Dòng nhỏ có màu phía trên phụ đề, ví dụ \"giận dữ · nhanh\" (trên điện thoại).", p.emoLabel) { p.emoLabel = it }, Ui.lpm(this@PackActivity, 10, 0))
+            e.addView(Ui.tv(this@PackActivity, "Muốn giọng đọc đổi theo cảm xúc, bật \"Đọc theo cảm xúc\" trong Cài đặt › Giọng đọc.", 12f, Ui.SUB), Ui.lpm(this@PackActivity, 8, 0))
+            put(e, 0, 12)
 
             // Tự nhận diện người nói từ phụ đề và gán giọng cho từng nhân vật.
             val v = Ui.card(this@PackActivity)
@@ -262,33 +193,31 @@ class PackActivity : Activity() {
             }
             put(v, 0, 12)
 
-            // Nhập, xuất
-            val i = Ui.card(this@PackActivity)
-            i.addView(Ui.section(this@PackActivity, "📥", "Nhập và chia sẻ gói"))
-            i.addView(Ui.tv(this@PackActivity,
-                "\"Từ file\" tự nhận dạng: gói của app (ba mục [thuật ngữ] gốc = Việt, [nhân vật] Tên = mô tả; nhịp: chậm, [câu thoại] câu gốc = câu Việt), " +
-                    "hoặc MỘT file có cả hai ngôn ngữ (bảng .csv/.tsv hai cột, .json mỗi mục hai trường, .po/.mo, XLIFF, TMX, Ren'Py .rpy, phụ đề .srt hai dòng, mỗi dòng \"gốc | Việt\"), " +
-                    "hoặc file .zip chứa file gốc và file Việt hoá. Câu thoại khớp với chữ trên màn hình thì được dùng luôn, không qua bộ dịch. Nhập vào hồ sơ đang chọn (${p.profile}).", 12.5f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 10))
-            val r = Ui.hbox(this@PackActivity)
-            r.addView(Ui.button(this@PackActivity, "📂  Từ file") { pickFile(31) }, Ui.lp(0, WRAP_CONTENT, 1f))
-            r.addView(Ui.button(this@PackActivity, "🔗  Từ link") { linkDialog() }, Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = Ui.dp(this@PackActivity, 10) })
-            i.addView(r)
-            i.addView(Ui.button(this@PackActivity, "🔀  Ghép 2 file: file gốc + file Việt hoá") { joinStart() }, Ui.lpm(this@PackActivity, 8, 0))
-            i.addView(Ui.tv(this@PackActivity,
-                "Bản Việt hoá của game thường gồm hai file chữ cùng cấu trúc: file gốc (en.json, strings.xml...) và file đã dịch (vi.json...). " +
-                    "Chọn \"Ghép 2 file\" rồi chọn lần lượt hai file; app ghép theo khoá hoặc theo thứ tự dòng. Khi chơi, câu nào trên màn hình khớp một câu gốc trong file " +
-                    "(kể cả khi chữ đọc lệch vài ký tự) thì hiện đúng bản Việt hoá trong file, như chơi bản Việt hoá trên máy tính.\n" +
-                    "Đọc được: .json, .xml (strings.xml, .resx), .strings, .properties/.ini, .yml (Paradox), .srt, .csv/.tsv, .po/.mo, .zip chứa các file đó, file mỗi dòng một câu. " +
-                    "Câu có biến số như {tên} hay %s bị bỏ qua vì app không biết điền. Bản vá dạng nhị phân (.exe, .pak, .locres, .xdelta…) sửa thẳng file game thì app không đọc được: " +
-                    "hãy cài bản vá đó vào game như bình thường, app vẫn dịch những chỗ còn lại.", 12f, Ui.SUB), Ui.lpm(this@PackActivity, 10, 0))
-            i.addView(Ui.button(this@PackActivity, "📤  Lưu gói của mình ra file") { saveFile() }, Ui.lpm(this@PackActivity, 8, 0))
-            i.addView(Ui.button(this@PackActivity, "📤  Xuất câu thoại CSV (gốc, Việt, game)") { saveFile(true) }, Ui.lpm(this@PackActivity, 8, 0))
-            put(i, 0, 12)
+            // Đóng góp cộng đồng: bản nháp và báo lỗi chỉ lưu trên máy, không giả vờ đã gửi lên máy chủ.
+            val communityDrafts = CommunityLocalStore.drafts(this@PackActivity, p.profile, name)
+            val communityReports = CommunityLocalStore.reports(this@PackActivity, p.profile, name)
+            val community = Ui.card(this@PackActivity)
+            community.addView(Ui.section(this@PackActivity, "🤝", "Đóng góp cộng đồng"))
+            community.addView(Ui.tv(this@PackActivity,
+                "Gửi bản dịch và báo câu sai để chuẩn bị đóng góp cho kho chung. Hiện tại dữ liệu được lưu riêng trên thiết bị; chưa gửi lên máy chủ và chưa được tính là VERIFIED.",
+                12.5f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 8))
+            community.addView(Ui.tv(this@PackActivity,
+                "${communityDrafts.size} bản nháp · ${communityReports.size} báo lỗi · Game: " + name.ifBlank { "chưa chọn" },
+                13f, Ui.TEXT), Ui.lpm(this@PackActivity, 0, 8))
+            community.addView(Ui.button(this@PackActivity, "＋  Soạn bản dịch đóng góp") { addCommunityDraft() })
+            community.addView(Ui.button(this@PackActivity, "⚑  Báo câu dịch sai") { addCommunityReport() }, Ui.lpm(this@PackActivity, 8, 0))
+            if (communityDrafts.isNotEmpty()) community.addView(Ui.button(this@PackActivity, "Xem bản nháp (${communityDrafts.size})") {
+                showCommunityDrafts()
+            }, Ui.lpm(this@PackActivity, 8, 0))
+            if (communityReports.isNotEmpty()) community.addView(Ui.button(this@PackActivity, "Xem báo lỗi đã lưu (${communityReports.size})") {
+                showCommunityReports()
+            }, Ui.lpm(this@PackActivity, 8, 0))
+            put(community, 0, 12)
 
             val t = Ui.card(this@PackActivity)
             t.addView(Ui.section(this@PackActivity, "🌐", "Bản Việt hoá của cộng đồng"))
             t.addView(Ui.tv(this@PackActivity,
-                "Các nhóm Việt hoá do người hâm mộ làm bản vá (mod) sửa chữ trong file game, cài vào game bạn đã có. Khác với gói dịch phụ đề ở đây và dùng song song được. " +
+                "Các nhóm Việt hoá do người hâm mộ làm bản vá (mod) sửa chữ trong file game, cài vào game bạn đã có. Khác với dịch phụ đề của app này và dùng song song được. " +
                     "Dịch game chỉ mở trang gốc của họ, không tải hộ, không chép lại bản vá. Mỗi bản vá có điều khoản của tác giả.", 12.5f, Ui.SUB), Ui.lpm(this@PackActivity, 0, 10))
             for (n in NguonVietHoa.ALL) {
                 t.addView(Ui.button(this@PackActivity, n.name + "  ·  " + n.plats.joinToString(" ") { it.label }) {
@@ -300,7 +229,107 @@ class PackActivity : Activity() {
         }
     }
 
-    /** Quản lý các câu đã nhập trên máy, tách biệt với kho Cloud và bộ nhớ AI. */
+    /** Dữ liệu cộng đồng của game đang chọn: trạng thái, cập nhật, nguồn và xóa. */
+    private fun communityDataCard(name: String): LinearLayout {
+        val card = Ui.card(this)
+        card.addView(Ui.section(this, "☁", "Dữ liệu cộng đồng"))
+        if (name.isBlank()) {
+            card.addView(Ui.tv(this, "Hãy chọn game để tải dữ liệu cộng đồng vào bộ nhớ dịch của game đó.", 13f, Ui.SUB),
+                Ui.lpm(this, 0, 8))
+            card.addView(Ui.button(this, "Mở Kho game", true) { startActivity(Intent(this, KhoGameActivity::class.java)) })
+            return card
+        }
+        val cloud = PackStore.cloudInfo(this, p.profile, name)
+        val count = PackStore.cloudLineCount(this, p.profile, name)
+        card.addView(Ui.tv(this, when {
+            count > 0 -> "$name: $count câu đã lưu trên máy, dùng được khi mất mạng."
+            PackStore.cloudRemovedByUser(this, p.profile, name) -> "$name: bạn đã xóa dữ liệu cộng đồng của game này."
+            else -> "$name: chưa có dữ liệu cộng đồng trên máy."
+        }, 13.5f, Ui.TEXT), Ui.lpm(this, 0, 8))
+
+        val message = syncMessage?.takeIf { it.first == scope() }?.second
+        if (syncing) {
+            val row = Ui.hbox(this)
+            row.addView(ProgressBar(this), Ui.lp(Ui.dp(this, 22), Ui.dp(this, 22)).apply { rightMargin = Ui.dp(this@PackActivity, 10) })
+            row.addView(Ui.tv(this, "Đang tải dữ liệu cộng đồng…", 13f, Ui.SUB), Ui.lp(0, WRAP_CONTENT, 1f))
+            card.addView(row, Ui.lpm(this, 0, 8))
+        } else {
+            if (message != null) card.addView(Ui.tv(this, message, 13f,
+                if (message.startsWith("✓")) Ui.OK else Ui.SUB), Ui.lpm(this, 0, 8))
+            card.addView(Ui.button(this, "Cập nhật ngay", true) { updateCommunity() })
+        }
+        card.addView(Ui.switchRow(this, "Tự cập nhật khi đang chơi",
+            "Kiểm tra bản mới của game đang chơi mỗi 30 phút. Lỗi mạng không làm mất dữ liệu đã lưu.",
+            p.autoPackRefresh) { p.autoPackRefresh = it }, Ui.lpm(this, 10, 0))
+        card.addView(Ui.button(this, "Địa chỉ danh mục cộng đồng") { catalogDialog() }, Ui.lpm(this, 8, 0))
+        if (cloud != null && !syncing) card.addView(Ui.button(this, "Xóa dữ liệu cộng đồng của game này") {
+            val expected = scope()
+            AlertDialog.Builder(this, R.style.DgDialog)
+                .setMessage("Xóa $count câu cộng đồng của $name? Câu bạn tự sửa và bộ nhớ AI được giữ.")
+                .setPositiveButton("Xóa") { _, _ ->
+                    if (scope() == expected) PackStore.deleteCloud(this, expected.first, expected.second)
+                    syncMessage = null
+                    render()
+                }
+                .setNegativeButton("Hủy", null).show()
+        }, Ui.lpm(this, 8, 0))
+        return card
+    }
+
+    private fun updateCommunity() {
+        if (syncing) return
+        val expected = scope()
+        val platform = p.selectedPlatform
+        val app = applicationContext
+        syncing = true
+        syncMessage = null
+        render()
+        Thread {
+            val outcome = CommunitySync.sync(app, Prefs(app), expected.first, expected.second, platform)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                syncing = false
+                syncMessage = expected to when (outcome) {
+                    is CommunitySync.Outcome.Ready ->
+                        if (outcome.changed) "✓ Đã lưu ${outcome.lines} câu cộng đồng."
+                        else "✓ Không có bản mới. Đang dùng ${outcome.lines} câu."
+                    CommunitySync.Outcome.NoData -> "Cộng đồng chưa có dữ liệu cho game này."
+                    is CommunitySync.Outcome.Failed -> "Chưa tải được: ${outcome.reason}" +
+                        (if (outcome.savedLines > 0) " Dữ liệu đã lưu vẫn dùng được." else "") + " Bấm Cập nhật ngay để thử lại."
+                }
+                render()
+            }
+        }.start()
+    }
+
+    private fun catalogDialog() {
+        val field = Ui.field(this, "Để trống để dùng kho mặc định", p.packCatalogUrl)
+        field.setSingleLine(true)
+        val box = Ui.vbox(this)
+        val pad = Ui.dp(this, 20)
+        box.setPadding(pad, pad / 2, pad, 0)
+        box.addView(Ui.tv(this, "Chỉ đổi khi bạn dùng một kho cộng đồng khác. Link phải là https://…/catalog.json.", 12.5f, Ui.SUB),
+            Ui.lpm(this, 0, 8))
+        box.addView(field)
+        AlertDialog.Builder(this, R.style.DgDialog)
+            .setTitle("Danh mục cộng đồng")
+            .setView(box)
+            .setPositiveButton("Lưu") { _, _ ->
+                val value = field.text.toString().trim()
+                val valid = value.isEmpty() || runCatching {
+                    val u = java.net.URL(value)
+                    u.protocol == "https" && u.host.isNotBlank() && u.userInfo == null && u.ref == null
+                }.getOrDefault(false)
+                if (valid) {
+                    p.packCatalogUrl = value
+                    syncMessage = null
+                } else Toast.makeText(this, "Link HTTPS không hợp lệ.", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    /** Bản nháp đóng góp, chỉ lưu trên máy. */
     private fun addCommunityDraft() {
         val game = PackStore.gameName(p).trim()
         if (game.isBlank()) {
@@ -372,14 +401,14 @@ class PackActivity : Activity() {
         val game = PackStore.gameName(p)
         val entries = CommunityLocalStore.drafts(this, p.profile, game)
         if (entries.isEmpty()) { render(); return }
-        val labels = entries.map { "BẢN NHÁP · ${it.source.take(54)}\\n→ ${it.translation.take(72)}" }.toTypedArray()
+        val labels = entries.map { "BẢN NHÁP · ${it.source.take(54)}\n→ ${it.translation.take(72)}" }.toTypedArray()
         AlertDialog.Builder(this, R.style.DgDialog)
             .setTitle("Bản nháp trên thiết bị · ${entries.size}")
             .setItems(labels) { _, index ->
                 val item = entries[index]
                 AlertDialog.Builder(this, R.style.DgDialog)
                     .setTitle("Bản nháp đóng góp")
-                    .setMessage("Game: ${item.game}\\nNgười đóng góp: ${item.contributor.ifBlank { "Không ghi tên" }}\\n\\n${item.source}\\n\\n→ ${item.translation}\\n\\nTrạng thái: CHƯA GỬI · CHƯA XÁC MINH")
+                    .setMessage("Game: ${item.game}\nNgười đóng góp: ${item.contributor.ifBlank { "Không ghi tên" }}\n\n${item.source}\n\n→ ${item.translation}\n\nTrạng thái: CHƯA GỬI · CHƯA XÁC MINH")
                     .setPositiveButton("Xóa bản nháp") { _, _ ->
                         CommunityLocalStore.deleteDraft(this, p.profile, game, item.id)
                         render()
@@ -393,14 +422,14 @@ class PackActivity : Activity() {
         val game = PackStore.gameName(p)
         val entries = CommunityLocalStore.reports(this, p.profile, game)
         if (entries.isEmpty()) { render(); return }
-        val labels = entries.map { "CHƯA GỬI · ${it.source.take(55)}\\n${it.reason.take(72)}" }.toTypedArray()
+        val labels = entries.map { "CHƯA GỬI · ${it.source.take(55)}\n${it.reason.take(72)}" }.toTypedArray()
         AlertDialog.Builder(this, R.style.DgDialog)
             .setTitle("Báo lỗi lưu trên thiết bị · ${entries.size}")
             .setItems(labels) { _, index ->
                 val item = entries[index]
                 AlertDialog.Builder(this, R.style.DgDialog)
                     .setTitle("Chi tiết báo lỗi")
-                    .setMessage("Game: ${item.game}\\nCâu: ${item.source}\\nLý do: ${item.reason}\\n\\nTrạng thái: CHƯA GỬI")
+                    .setMessage("Game: ${item.game}\nCâu: ${item.source}\nLý do: ${item.reason}\n\nTrạng thái: CHƯA GỬI")
                     .setPositiveButton("Xóa báo lỗi") { _, _ ->
                         CommunityLocalStore.deleteReport(this, p.profile, game, item.id)
                         render()
@@ -410,6 +439,7 @@ class PackActivity : Activity() {
             .setNegativeButton("Đóng", null).show()
     }
 
+    /** Các câu lưu trên máy, tách biệt với dữ liệu cộng đồng và bộ nhớ AI. */
     private fun reviewPackLines(search: String = "") {
         val all = PackStore.localLines(this, p.profile)
         val q = search.trim().lowercase(java.util.Locale.ROOT)
@@ -418,12 +448,12 @@ class PackActivity : Activity() {
             it.second.lowercase(java.util.Locale.ROOT).contains(q)
         }.take(100)
         if (entries.isEmpty()) {
-            Toast.makeText(this, "Không có câu đã nhập nào khớp.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Không có câu nào khớp.", Toast.LENGTH_SHORT).show()
             return
         }
         val choices = entries.map { it.first.take(68) + "\n→ " + it.second.take(88) }.toTypedArray()
         AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Câu đã nhập trên máy · ${entries.size}/${all.size}")
+            .setTitle("Câu lưu trên máy · ${entries.size}/${all.size}")
             .setItems(choices) { _, index -> editPackLine(entries[index]) }
             .setPositiveButton("Tìm") { _, _ -> searchPackLines() }
             .setNegativeButton("Đóng", null).show()
@@ -432,7 +462,7 @@ class PackActivity : Activity() {
     private fun searchPackLines() {
         val field = Ui.field(this, "Tìm trong câu gốc hoặc tiếng Việt", "")
         AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Tìm câu đã nhập")
+            .setTitle("Tìm câu lưu trên máy")
             .setView(field)
             .setPositiveButton("Tìm") { _, _ -> reviewPackLines(field.text.toString()) }
             .setNegativeButton("Hủy", null).show()
@@ -451,7 +481,7 @@ class PackActivity : Activity() {
         val box = Ui.vbox(this)
         val pad = Ui.dp(this, 18)
         box.setPadding(pad, pad / 2, pad, 0)
-        box.addView(Ui.tv(this, "Chỉ sửa dữ liệu đã lưu trên máy. Kho Cloud không bị thay đổi.", 12.5f, Ui.SUB),
+        box.addView(Ui.tv(this, "Chỉ sửa câu lưu trên máy. Dữ liệu cộng đồng không bị thay đổi.", 12.5f, Ui.SUB),
             Ui.lpm(this, 0, 8))
         box.addView(source)
         box.addView(translation, Ui.lpm(this, 0, 8))
@@ -467,7 +497,7 @@ class PackActivity : Activity() {
             }
             .setNeutralButton("Xóa câu") { _, _ ->
                 AlertDialog.Builder(this, R.style.DgDialog)
-                    .setMessage("Xóa câu này khỏi dữ liệu lưu trên máy? Bản cùng câu trong kho Cloud (nếu có) vẫn được giữ.")
+                    .setMessage("Xóa câu này khỏi dữ liệu lưu trên máy? Bản cùng câu trong dữ liệu cộng đồng (nếu có) vẫn được giữ.")
                     .setPositiveButton("Xóa") { _, _ ->
                         if (!PackStore.deleteLocalLine(this, p.profile, entry.first))
                             Toast.makeText(this, "Không tìm thấy câu để xóa.", Toast.LENGTH_SHORT).show()
@@ -629,204 +659,5 @@ class PackActivity : Activity() {
             .setTitle(title).setView(box)
             .setPositiveButton("Lưu") { _, _ -> save(et.text.toString().trim()); render() }
             .setNegativeButton("Hủy", null).show()
-    }
-
-    private fun pickFile(req: Int) {
-        if (req != 34) fileScope = scope()
-        @Suppress("DEPRECATION")
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), req)
-    }
-
-    /** Hỏi cách nhập file Việt hoá (mở từ Kho game). */
-    private fun importMenu() {
-        val items = arrayOf("🔀  Ghép 2 file: file gốc + file Việt hoá", "📂  Một file (gói, hai ngôn ngữ, hoặc .zip)", "🔗  Từ link")
-        AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Nhập file Việt hoá cho ${p.profile}")
-            .setItems(items) { _, w -> when (w) { 0 -> joinStart(); 1 -> pickFile(31); else -> linkDialog() } }
-            .setNegativeButton("Hủy", null).show()
-    }
-
-    private fun joinStart() {
-        origText = null
-        AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Ghép 2 file")
-            .setMessage("Bước 1: chọn file chữ GỐC của game (tiếng Anh, Nhật...).\nBước 2: chọn file đã VIỆT HOÁ cùng cấu trúc.\n\n" +
-                "App ghép hai file theo khoá (hoặc theo thứ tự dòng nếu là .srt hay file từng dòng) rồi nhập vào hồ sơ ${p.profile}.")
-            .setPositiveButton("Chọn file gốc") { _, _ -> pickFile(33) }
-            .setNegativeButton("Hủy", null).show()
-    }
-
-    private fun nameOf(uri: Uri): String {
-        var n: String? = null
-        try {
-            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) n = c.getString(0)
-            }
-        } catch (_: Exception) {}
-        return n ?: uri.lastPathSegment.orEmpty()
-    }
-
-    /** Chép file đã chọn vào bộ nhớ tạm của app (tối đa [MAX_COPY] byte) để đọc nhiều lần, kể cả .zip. */
-    private fun copyToCache(uri: Uri): java.io.File {
-        val f = java.io.File.createTempFile("nhap", ".tmp", cacheDir)
-        try {
-            var size = 0L
-            contentResolver.openInputStream(uri)?.use { ins ->
-                f.outputStream().use { out ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val n = ins.read(buf)
-                        if (n < 0) break
-                        size += n
-                        if (size > MAX_COPY) throw java.io.IOException("File quá lớn (tối đa ${MAX_COPY / 1_000_000} MB).")
-                        out.write(buf, 0, n)
-                    }
-                }
-            } ?: throw java.io.IOException("Không mở được file.")
-            return f
-        } catch (e: Exception) {
-            f.delete()
-            throw e
-        }
-    }
-
-    /** Đọc file chữ (tối đa [MAX_FILE] byte), tự nhận mã hoá. */
-    private fun readText(uri: Uri): String {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(1 shl 16)
-        contentResolver.openInputStream(uri)?.use { ins ->
-            while (true) {
-                val n = ins.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                if (out.size() > MAX_FILE) throw java.io.IOException("File quá lớn (tối đa ${MAX_FILE / 1_000_000} MB).")
-            }
-        }
-        return PackText.decode(out.toByteArray())
-    }
-
-    private fun saveFile(csv: Boolean = false) {
-        if (csv && PackStore.gameName(p).isBlank()) {
-            Toast.makeText(this, "Hãy chọn game trước khi xuất CSV.", Toast.LENGTH_LONG).show()
-            return
-        }
-        fileScope = scope()
-        val n = PackStore.gameName(p).ifEmpty { p.profile }.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "-").trim('-')
-        @Suppress("DEPRECATION")
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (csv) "text/csv" else "text/plain")
-            .putExtra(Intent.EXTRA_TITLE, "goi-viet-hoa-$n." + if (csv) "csv" else "txt"), if (csv) 35 else 32)
-    }
-
-    private fun linkDialog() {
-        val et = Ui.field(this, "https://… (file trực tiếp hoặc .dichgame.json)", "")
-        val box = Ui.vbox(this)
-        val pad = Ui.dp(this, 20)
-        box.setPadding(pad, pad / 2, pad, 0)
-        box.addView(et)
-        AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Nhập gói từ link").setMessage("Chỉ dùng link file được phép tải và chia sẻ. Chọn đúng game. Gói Cloud .dichgame.json được kiểm tra tên game và SHA-256, lưu offline và giữ bản dịch đang có.").setView(box)
-            .setPositiveButton("Tải và nhập") { _, _ ->
-                val u = et.text.toString().trim()
-                if (u.isEmpty()) return@setPositiveButton
-                downloadLink(u)
-            }
-            .setNegativeButton("Hủy", null).show()
-    }
-
-    private fun downloadLink(url: String) {
-        if (linkBusy) {
-            Toast.makeText(this, "Đang tải một gói khác.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val expected = scope()
-        val prefs = p
-        val app = applicationContext
-        linkBusy = true
-        Toast.makeText(this, "Đang tải gói…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val msg = try {
-                PackStore.importLink(app, prefs, url, expected.first, expected.second)
-            } catch (e: Exception) {
-                "Không tải được gói: " + (e.message ?: e.javaClass.simpleName)
-            }
-            runOnUiThread {
-                linkBusy = false
-                if (!isFinishing && !isDestroyed) done(msg)
-            }
-        }.start()
-    }
-
-    private fun done(msg: String) {
-        if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this, R.style.DgDialog).setMessage(msg).setPositiveButton("Đã hiểu", null).show()
-        render()
-    }
-
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        super.onActivityResult(req, res, data)
-        val uri = data?.data ?: return
-        if (res != RESULT_OK) return
-        val expected = fileScope
-        if (req in 31..35 && (expected == null || expected != scope())) {
-            origText = null
-            done("Game đã thay đổi. Hãy chọn lại file cho đúng game.")
-            return
-        }
-        if (req == 31) {
-            val nm = nameOf(uri)
-            Thread {
-                val msg = try {
-                    val tmp = copyToCache(uri)
-                    try { requireScope(expected); PackStore.importFile(this, p, nm, tmp) } finally { tmp.delete() }
-                } catch (e: Exception) { "Không đọc được file: " + (e.message ?: e.javaClass.simpleName) }
-                runOnUiThread { done(msg) }
-            }.start()
-        } else if (req == 33) {
-            val nm = nameOf(uri)
-            Thread {
-                try {
-                    val t = readText(uri)
-                    runOnUiThread {
-                        if (expected != scope()) { done("Game đã thay đổi. Hãy chọn lại file."); return@runOnUiThread }
-                        origName = nm; origText = t
-                        Toast.makeText(this, "Đã đọc file gốc. Bước 2: chọn file đã Việt hoá.", Toast.LENGTH_LONG).show()
-                        pickFile(34)
-                    }
-                } catch (e: Exception) {
-                    runOnUiThread { done("Không đọc được file gốc: " + (e.message ?: e.javaClass.simpleName)) }
-                }
-            }.start()
-        } else if (req == 34) {
-            val o = origText
-            if (o == null) { done("Chưa có file gốc. Hãy chọn lại từ bước 1."); return }
-            val nm = nameOf(uri)
-            Thread {
-                val msg = try { val translated = readText(uri); requireScope(expected); PackStore.importJoined(this, p, origName, o, nm, translated) } catch (e: Exception) { "Không đọc được file Việt hoá: " + (e.message ?: e.javaClass.simpleName) }
-                runOnUiThread { origText = null; done(msg) }
-            }.start()
-        } else if (req == 32 || req == 35) {
-            Thread {
-                val msg = try {
-                    requireScope(expected)
-                    val content = if (req == 35) PackStore.exportCsv(this, p) else PackStore.exportText(this, p)
-                    requireScope(expected)
-                    val stream = contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("Không mở được file.")
-                    stream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-                    "Đã lưu gói."
-                } catch (e: Exception) {
-                    "Không lưu được: " + (e.message ?: "")
-                }
-                runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
-            }.start()
-        }
-    }
-
-    private companion object {
-        /** File chữ của game có thể lớn (hàng chục nghìn câu), nhưng quá mức này thường không phải file chữ. */
-        const val MAX_FILE = 24_000_000
-
-        /** File chọn để nhập (có thể là .zip chứa nhiều file chữ). */
-        const val MAX_COPY = 80_000_000L
     }
 }

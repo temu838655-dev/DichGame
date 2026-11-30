@@ -33,21 +33,11 @@ class CloudRefresh(ctx: Context) {
                     busy = true
                     exec.execute {
                         try {
-                            // When a catalog is configured, resolve it for the currently
-                            // selected console. A saved manifest URL alone does not carry the
-                            // catalog's target-platform grant.
-                            val catalogUrl = p.packCatalogUrl.takeIf { it.isNotBlank() }
-                            val source = CloudRefreshPolicy.resolveSource(
-                                catalogConfigured = catalogUrl != null,
-                                catalog = { PackStore.catalogSource(catalogUrl.orEmpty(), game, platform) },
-                                saved = { PackStore.cloudInfo(app, profile, game)?.source }
-                            )
-                            if (source != null) PackStore.importLink(app, p, source, profile, game, autoEpoch = epoch) {
+                            // Lỗi chỉ trả về kết quả, dữ liệu đã lưu trên máy được giữ nguyên.
+                            CommunitySync.sync(app, p, profile, game, platform, autoEpoch = epoch) {
                                 generation == token && p.autoPackRefresh && p.selectedPlatform == platform &&
                                     !Thread.currentThread().isInterrupted
                             }
-                        } catch (_: Exception) {
-                            // Keep existing offline data.
                         } finally { handler.post { busy = false } }
                     }
                 }
@@ -70,12 +60,3 @@ class CloudRefresh(ctx: Context) {
     fun close() { stop(); exec.shutdownNow() }
 }
 
-
-/** A configured catalog is authoritative: a denied/missing game must not fall back to a saved URL. */
-internal object CloudRefreshPolicy {
-    fun resolveSource(
-        catalogConfigured: Boolean,
-        catalog: () -> String?,
-        saved: () -> String?
-    ): String? = if (catalogConfigured) catalog() else saved()
-}

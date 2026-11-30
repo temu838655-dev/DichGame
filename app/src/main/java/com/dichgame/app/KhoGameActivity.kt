@@ -1,12 +1,17 @@
 package com.dichgame.app
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -15,281 +20,754 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.Window
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
 /**
- * Kho game Việt hoá: chọn game đang chơi trên PS5, PS4 hoặc Xbox, xem gói Việt hoá của game
- * (thuật ngữ, nhân vật, câu thông báo chuẩn) và cách chơi trên từng nền tảng. Chọn một game sẽ chuyển sang (hoặc tạo) hồ sơ riêng
- * tên game đó, nhớ khung phụ đề riêng, và gói Việt hoá của game được áp dụng khi dịch.
+ * Kho game: chọn game đang chơi. Mỗi game có hồ sơ và bộ nhớ dịch riêng; chọn game thì dữ liệu dịch
+ * của cộng đồng được tải vào bộ nhớ dịch của đúng game đó. Giữ lâu một game để xem chi tiết.
  */
 class KhoGameActivity : Activity() {
     private lateinit var p: Prefs
-    private var tab = 0
+    private var tab = TAB_PLAYED
     private var query = ""
-    private var plat: Plat? = null
-    private lateinit var chips: LinearLayout
-    private lateinit var tabs: LinearLayout
-    private lateinit var grid: LinearLayout
-    private lateinit var statusRow: LinearLayout
-    private var status = 0 // 0 tất cả, 1 có gói Việt hoá riêng, 2 dịch AI theo thể loại
-    private val vietMemo = HashMap<String, Boolean>()
-    private val consolePlatforms = listOf(Plat.PS5, Plat.PS4, Plat.XBOX)
+    private var editing = false
 
-    /** Game có gói Việt hoá riêng không (nhớ kết quả vì tra khá nặng). */
-    private fun isViet(name: String): Boolean = vietMemo.getOrPut(name) { VietHoa.hasSpecific(name) }
+    private lateinit var editButton: TextView
+    private lateinit var tabsHost: FrameLayout
+    private lateinit var listHost: LinearLayout
+
+    /** Game cộng đồng đang có dữ liệu (theo lần hỏi máy chủ gần nhất). */
+    private var index: List<String>? = null
+    private var indexLoading = false
+    private var indexError: String? = null
+    private var saved: List<String> = emptyList()
+    private var community: List<String> = emptyList()
+    private var communityKeys: Set<String> = emptySet()
+    private var savedKeys: Set<String> = emptySet()
+    private var resumedOnce = false
+
+    private val consolePlatforms = listOf(Plat.PS5, Plat.PS4, Plat.XBOX)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         p = Prefs(this)
-        tab = if (p.played.isEmpty()) 1 else 0
-        // chỉ dùng cho bản debug: mở thẳng bộ lọc / chi tiết để chụp ảnh kiểm tra
-        if (BuildConfig.DEBUG) {
-            intent.getStringExtra("plat")?.let { k -> plat = Plat.values().firstOrNull { it.name.equals(k, true) }; tab = 1 }
-        }
-        screen("Kho game Việt hoá") {
-            put(Ui.tv(this@KhoGameActivity, "Thư viện game kèm thuật ngữ theo game/series và câu mẫu dùng chung. Nhãn thuật ngữ không có nghĩa game đã có bộ thoại Việt hóa hoàn chỉnh. DịchGame hỗ trợ PS5, PS4 và Xbox.", 13f, Ui.SUB), 0, 10)
-            val search = Ui.field(this@KhoGameActivity, "Tìm game", "")
-            search.addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) { query = s?.toString().orEmpty().trim(); fill() }
-                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-            })
-            put(search, 0, 10)
-            chips = Ui.hbox(this@KhoGameActivity)
-            val hs = HorizontalScrollView(this@KhoGameActivity).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
-            put(hs, 0, 10)
-            tabs = Ui.hbox(this@KhoGameActivity)
-            put(tabs, 0, 10)
-            statusRow = Ui.hbox(this@KhoGameActivity)
-            put(statusRow, 0, 10)
-            val row = Ui.hbox(this@KhoGameActivity)
-            row.addView(Ui.button(this@KhoGameActivity, "＋  Game khác") { custom() }, Ui.lp(0, WRAP_CONTENT, 1f))
-            row.addView(Ui.button(this@KhoGameActivity, "📦  Gói Việt hoá") {
-                startActivity(Intent(this@KhoGameActivity, PackActivity::class.java))
-            }, Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = Ui.dp(this@KhoGameActivity, 10) })
-            put(row, 0, 14)
-
-            grid = Ui.vbox(this@KhoGameActivity)
-            put(grid, 0, 0)
-            put(Ui.switchRow(this@KhoGameActivity, "Tải ảnh bìa game",
-                "Chỉ gửi tên game tới Steam và Wikipedia để lấy ảnh bìa (ưu tiên ảnh dọc, không có thì ảnh ngang), rồi lưu trên máy. Game không tìm được ảnh dùng ảnh vẽ sẵn. Ảnh bìa thuộc về nhà phát hành.", p.covers) { p.covers = it; fill() }, 14, 0)
-            drawChips()
-            drawTabs()
-            fill()
-        }
-        if (BuildConfig.DEBUG) intent.getStringExtra("detail")?.let { n -> Catalog.GAMES.firstOrNull { it.first.contains(n, true) }?.let { detail(it.first) } }
-    }
-
-    private fun drawChips() {
-        chips.removeAllViews()
-        val all = listOf<Plat?>(null) + consolePlatforms
-        for (pl in all) {
-            val on = pl == plat
-            chips.addView(TextView(this).apply {
-                text = pl?.label ?: "Tất cả"
-                textSize = 13.5f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) Color.parseColor("#2A1A08") else Ui.TEXT)
-                background = if (on) Ui.goldBg(this@KhoGameActivity, 18) else Ui.bg(this@KhoGameActivity, Ui.CARD2, 18, Ui.LINE, 1)
-                setPadding(Ui.dp(this@KhoGameActivity, 16), Ui.dp(this@KhoGameActivity, 8), Ui.dp(this@KhoGameActivity, 16), Ui.dp(this@KhoGameActivity, 8))
-                setOnClickListener { plat = pl; drawChips(); fill() }
-            }, Ui.lp(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = Ui.dp(this@KhoGameActivity, 8) })
+        tab = b?.getInt(STATE_TAB) ?: if (p.played.isEmpty()) TAB_ALL else TAB_PLAYED
+        query = b?.getString(STATE_QUERY).orEmpty()
+        if (BuildConfig.DEBUG && b == null) tab = intent.getIntExtra("tab", tab).coerceIn(TAB_PLAYED, TAB_VIET)
+        index = CommunitySync.cachedIndex(this, p)
+        readSaved()
+        buildScreen()
+        refreshIndex()
+        if (BuildConfig.DEBUG && b == null) {
+            intent.getStringExtra("detail")?.let { find(it)?.let(::detail) }
+            intent.getStringExtra("pick")?.let { find(it)?.let { name -> pick(name) } }
         }
     }
 
+    private fun find(part: String): String? =
+        Catalog.GAMES.firstOrNull { it.first.contains(part, ignoreCase = true) }?.first
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_TAB, tab)
+        outState.putString(STATE_QUERY, query)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // quay lại từ Hồ sơ game hoặc Bộ nhớ dịch: game đang chọn và dữ liệu có thể đã đổi
+        if (resumedOnce) {
+            p = Prefs(this)
+            reloadData()
+        }
+        resumedOnce = true
+    }
+
+    private fun dp(n: Number) = Ui.dp(this, n)
+
+    private fun key(name: String) = name.trim().lowercase(Locale.ROOT)
+
+    private fun rounded(color: Int, radius: Number, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1).coerceAtLeast(1), stroke)
+    }
+
+    private fun clickable(v: View, radius: Number, onClick: () -> Unit) {
+        v.isClickable = true
+        v.isFocusable = true
+        Ui.ripple(v, radius)
+        v.setOnClickListener { onClick() }
+    }
+
+    // ---------------- khung màn hình ----------------
+
+    private fun buildScreen() {
+        window.statusBarColor = BACKDROP
+        window.navigationBarColor = SHEET
+        val root = FrameLayout(this)
+        root.setBackgroundColor(BACKDROP)
+        val sheet = Ui.vbox(this)
+        sheet.background = GradientDrawable().apply {
+            setColor(SHEET)
+            val r = dp(30).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+
+        val header = Ui.hbox(this)
+        header.setPadding(dp(18), dp(14), dp(14), dp(10))
+        header.addView(Ui.tv(this, "Kho game", 30f, Ui.TEXT, true).apply { maxLines = 1 },
+            Ui.lp(0, WRAP_CONTENT, 1f))
+        editButton = Ui.tv(this, "Sửa", 18f, GOLD_SOFT, true).apply { gravity = Gravity.CENTER; minWidth = dp(56) }
+        clickable(editButton, 22) { toggleEdit() }
+        header.addView(editButton, Ui.lp(WRAP_CONTENT, dp(48)))
+        val close = FrameLayout(this)
+        close.background = rounded(ROUND_FILL, 24)
+        close.contentDescription = "Đóng Kho game"
+        close.addView(ToolIcon(this, ToolIcon.Kind.CLOSE, Ui.TEXT), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        clickable(close, 24) { finish() }
+        header.addView(close, Ui.lp(dp(48), dp(48)).apply { leftMargin = dp(8) })
+        sheet.addView(header)
+
+        val content = Ui.vbox(this)
+        content.setPadding(dp(16), 0, dp(16), dp(20))
+        content.addView(searchBox(), Ui.lp(MATCH_PARENT, dp(52)))
+        tabsHost = FrameLayout(this)
+        tabsHost.clipChildren = false
+        tabsHost.clipToPadding = false
+        content.clipChildren = false
+        content.addView(tabsHost, Ui.lpm(this, 10, 0))
+
+        val actions = Ui.hbox(this)
+        actions.addView(pillButton(null, "＋  Game khác") { custom() }, Ui.lp(0, dp(52), 1f))
+        actions.addView(pillButton(ToolIcon.Kind.GEAR, "Hồ sơ game") {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, SettingsActivity::class.java)
+                .putExtra("page", "profile").putExtra("fromKho", true), REQUEST_PROFILE)
+        }, Ui.lp(0, dp(52), 1f).apply { leftMargin = dp(12) })
+        content.addView(actions, Ui.lpm(this, 14, 0))
+
+        listHost = Ui.vbox(this)
+        content.addView(listHost, Ui.lpm(this, 16, 0))
+
+        val scroll = ScrollView(this)
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(content)
+        sheet.addView(scroll, Ui.lp(MATCH_PARENT, 0, 1f))
+
+        val footer = Ui.tv(this, "Yêu cầu thêm game vào kho", 16f, GOLD_SOFT, true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(56)
+        }
+        clickable(footer, 18) { requestGame(query) }
+        sheet.addView(footer, Ui.lp(MATCH_PARENT, WRAP_CONTENT))
+
+        root.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { topMargin = dp(8) })
+        setContentView(root)
+        drawTabs()
+        fill()
+    }
+
+    private fun searchBox(): View {
+        val box = Ui.hbox(this)
+        box.background = rounded(FIELD, 16)
+        box.setPadding(dp(14), 0, dp(8), 0)
+        box.addView(ToolIcon(this, ToolIcon.Kind.SEARCH, MUTED), Ui.lp(dp(22), dp(22)))
+        val input = EditText(this).apply {
+            hint = "Tìm game"
+            setText(query)
+            setTextColor(Ui.TEXT)
+            setHintTextColor(MUTED)
+            textSize = 17f
+            background = null
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setPadding(dp(10), 0, 0, 0)
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val next = s?.toString().orEmpty().trim()
+                if (next != query) { query = next; fill() }
+            }
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        })
+        box.addView(input, Ui.lp(0, MATCH_PARENT, 1f))
+        return box
+    }
+
+    private fun pillButton(icon: ToolIcon.Kind?, label: String, onClick: () -> Unit): View {
+        val row = Ui.hbox(this)
+        row.gravity = Gravity.CENTER
+        row.background = rounded(PILL_FILL, 26, PILL_LINE)
+        if (icon != null) row.addView(ToolIcon(this, icon, Ui.TEXT), Ui.lp(dp(20), dp(20)).apply { rightMargin = dp(8) })
+        row.addView(Ui.tv(this, label, 15.5f, Ui.TEXT, true).apply { maxLines = 1 })
+        row.contentDescription = label.removePrefix("＋  ")
+        clickable(row, 26, onClick)
+        return row
+    }
+
+    /** Ba tab; tab Việt hóa có số đỏ là số game thật sự đang có dữ liệu cộng đồng. */
     private fun drawTabs() {
-        tabs.removeAllViews()
-        tabs.addView(Ui.segmented(this, listOf("Đã chơi", "Tất cả"), tab) { tab = it; drawTabs(); fill() }, Ui.lp(MATCH_PARENT, WRAP_CONTENT))
+        tabsHost.removeAllViews()
+        val track = Ui.hbox(this)
+        track.background = rounded(TRACK, 26)
+        track.setPadding(dp(3), dp(3), dp(3), dp(3))
+        listOf("Đã chơi", "Tất cả", "Việt hóa").forEachIndexed { i, label ->
+            val on = i == tab
+            val item = Ui.tv(this, label, 15f, Ui.TEXT, on).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                if (on) background = rounded(SEGMENT_ON, 23)
+                isSelected = on
+            }
+            clickable(item, 23) {
+                if (tab != i) {
+                    tab = i
+                    if (i != TAB_PLAYED) editing = false
+                    drawTabs()
+                    fill()
+                    if (i == TAB_VIET && indexError != null) refreshIndex()
+                }
+            }
+            track.addView(item, Ui.lp(0, dp(46), 1f))
+        }
+        tabsHost.addView(track, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (community.isNotEmpty()) {
+            val badge = Ui.tv(this, community.size.toString(), 12f, Ui.TEXT, true).apply {
+                gravity = Gravity.CENTER
+                minWidth = dp(28)
+                setPadding(dp(7), dp(1), dp(7), dp(1))
+                background = rounded(BADGE_RED, 12)
+                contentDescription = "${community.size} game có dữ liệu Việt hóa"
+            }
+            tabsHost.addView(badge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END)
+                .apply { rightMargin = dp(8) })
+        }
     }
 
-    /** Ba tab trạng thái có số đếm: Tất cả / Việt hoá (gói riêng của game) / Dịch AI (theo thể loại). */
-    private fun drawStatus(all: Int, viet: Int, ai: Int) {
-        statusRow.removeAllViews()
-        statusRow.addView(Ui.segmented(this, listOf("Tất cả $all", "Thuật ngữ riêng $viet", "AI theo thể loại $ai"), status) { status = it; fill() }, Ui.lp(MATCH_PARENT, WRAP_CONTENT))
+    // ---------------- dữ liệu cộng đồng ----------------
+
+    private fun readSaved() {
+        saved = CommunitySync.savedGames(this, p)
+        savedKeys = saved.map(::key).toSet()
+        community = CommunityData.distinctTitles(index.orEmpty() + saved)
+        communityKeys = community.map(::key).toSet()
+    }
+
+    private fun reloadData() {
+        readSaved()
+        drawTabs()
+        fill()
+    }
+
+    private fun refreshIndex() {
+        if (indexLoading) return
+        indexLoading = true
+        indexError = null
+        if (tab == TAB_VIET && community.isEmpty()) fill()
+        val app = applicationContext
+        Thread {
+            var result: List<String>? = null
+            var error: String? = null
+            try {
+                result = CommunitySync.refreshIndex(app, Prefs(app))
+            } catch (e: Exception) {
+                error = CommunitySync.describe(e)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                indexLoading = false
+                indexError = error
+                val before = communityKeys
+                if (result != null) index = result
+                readSaved()
+                drawTabs()
+                // chỉ vẽ lại lưới khi có gì thật sự đổi, để ảnh bìa không nháy
+                if (tab == TAB_VIET || before != communityKeys) fill()
+            }
+        }.start()
+    }
+
+    // ---------------- lưới game ----------------
+
+    private fun toggleEdit() {
+        if (!editing && p.played.isEmpty()) {
+            Toast.makeText(this, "Chưa có game nào trong mục Đã chơi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        editing = !editing
+        if (editing) tab = TAB_PLAYED
+        drawTabs()
+        fill()
     }
 
     private fun fill() {
-        grid.removeAllViews()
-        val q = query.lowercase()
-        val known = Catalog.GAMES.map { it.first }.toSet()
-        val base = if (tab == 0) p.played else Catalog.GAMES.map { it.first }
-        val pool = base.filter { n ->
-            (q.isEmpty() || n.lowercase().contains(q)) &&
-                (plat == null || n !in known || Catalog.runsOn(n, plat!!)) // game tự thêm luôn hiện
-        }
-        val viet = pool.count { isViet(it) }
-        drawStatus(pool.size, viet, pool.size - viet)
-        val list = when (status) {
-            1 -> pool.filter { isViet(it) }
-            2 -> pool.filter { !isViet(it) }
-            else -> pool
-        }
-        if (list.isEmpty()) {
-            grid.addView(Ui.tv(this,
-                if (tab == 0 && q.isEmpty() && plat == null) "Chưa có game nào. Chọn ở tab Tất cả, hoặc bấm Game khác để nhập tên game bạn đang chơi."
-                else "Không thấy game này. Thử bỏ bộ lọc nền tảng, hoặc bấm Game khác để nhập tên.", 14f, Ui.SUB), Ui.lpm(this, 12, 0))
+        editButton.text = if (editing) "Xong" else "Sửa"
+        listHost.removeAllViews()
+        if (tab == TAB_VIET && community.isEmpty()) {
+            communityState()
             return
         }
-        val cur = PackStore.gameName(p)
-        for (row in list.chunked(3)) {
-            val r = Ui.hbox(this)
-            r.gravity = Gravity.TOP
-            for (k in 0 until 3) {
-                val name = row.getOrNull(k)
-                val cell: View = if (name == null) View(this) else cellOf(name, GamePackMatch.selected(cur, name))
-                r.addView(cell, Ui.lp(0, WRAP_CONTENT, 1f).apply { if (k > 0) leftMargin = Ui.dp(this@KhoGameActivity, 10) })
+        if (tab == TAB_VIET && indexError != null && !indexLoading) {
+            val note = Ui.tv(this, "Đang hiện danh sách đã lưu. Chạm để thử cập nhật lại.", 13f, MUTED).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
             }
-            grid.addView(r, Ui.lpm(this, 0, 14))
+            clickable(note, 14) { refreshIndex() }
+            listHost.addView(note)
+        }
+        val base = when (tab) {
+            TAB_PLAYED -> p.played
+            TAB_VIET -> community
+            else -> CommunityData.distinctTitles(Catalog.GAMES.map { it.first } + community)
+        }
+        val q = query.lowercase(Locale.ROOT)
+        val list = if (q.isEmpty()) base else base.filter { it.lowercase(Locale.ROOT).contains(q) }
+        if (list.isEmpty()) {
+            if (query.isNotEmpty()) {
+                emptyState("Không thấy “$query” trong mục này.", "Chơi game tên “$query”") { pick(query) }
+            } else {
+                editing = false
+                editButton.text = "Sửa"
+                emptyState("Chưa có game nào bạn đã chơi.", "Xem tất cả game") { tab = TAB_ALL; drawTabs(); fill() }
+            }
+            return
+        }
+        val current = PackStore.gameName(p)
+        for (row in list.chunked(COLUMNS)) {
+            val line = Ui.hbox(this)
+            line.gravity = Gravity.TOP
+            for (column in 0 until COLUMNS) {
+                val name = row.getOrNull(column)
+                val tile = if (name == null) View(this) else cell(name, GamePackMatch.selected(current, name))
+                line.addView(tile, Ui.lp(0, WRAP_CONTENT, 1f).apply { if (column > 0) leftMargin = dp(12) })
+            }
+            listHost.addView(line, Ui.lpm(this, 0, 16))
+        }
+        listHost.addView(Ui.tv(this,
+            if (editing) "Chạm vào game để bỏ khỏi Đã chơi. Bộ nhớ dịch của game vẫn được giữ."
+            else "Giữ lâu một game để xem cách chơi và dữ liệu dịch.", 12.5f, MUTED).apply { gravity = Gravity.CENTER })
+    }
+
+    private fun communityState() {
+        val error = indexError
+        when {
+            indexLoading -> listHost.addView(skeleton())
+            error != null -> emptyState("Chưa tải được danh sách.\n$error", "Thử lại") { refreshIndex() }
+            else -> emptyState(
+                "Cộng đồng chưa có dữ liệu Việt hóa cho game nào.\nApp vẫn dịch được bằng AI hoặc dịch máy.",
+                "Yêu cầu thêm game vào kho") { requestGame(query) }
         }
     }
 
-    private fun platLine(name: String): String {
-        val ps = Catalog.platformsOf(name).intersect(consolePlatforms.toSet())
-        val s = if (ps.isEmpty()) "" else ps.joinToString(" · ") { it.label }
-        return s
+    /** Khung chờ cùng dáng lưới ảnh bìa, mờ tỏ nhẹ cho tới khi có danh sách. */
+    private fun skeleton(): View {
+        val box = Ui.vbox(this)
+        box.contentDescription = "Đang tải danh sách dữ liệu cộng đồng"
+        repeat(SKELETON_ROWS) {
+            val line = Ui.hbox(this)
+            for (column in 0 until COLUMNS) {
+                val cell = Ui.vbox(this)
+                val cover = object : View(this) {
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        val width = View.MeasureSpec.getSize(widthMeasureSpec)
+                        setMeasuredDimension(width, (width * 1.36f).toInt())
+                    }
+                }
+                cover.background = rounded(FIELD, 14)
+                cell.addView(cover)
+                val label = View(this)
+                label.background = rounded(FIELD, 6)
+                cell.addView(label, Ui.lp(MATCH_PARENT, dp(12)).apply {
+                    topMargin = dp(10); leftMargin = dp(14); rightMargin = dp(14)
+                })
+                line.addView(cell, Ui.lp(0, WRAP_CONTENT, 1f).apply { if (column > 0) leftMargin = dp(12) })
+            }
+            box.addView(line, Ui.lpm(this, 0, 16))
+        }
+        val pulse = ObjectAnimator.ofFloat(box, View.ALPHA, 1f, 0.45f).apply {
+            duration = 750
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+        }
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { pulse.start() }
+            override fun onViewDetachedFromWindow(v: View) { pulse.cancel() }
+        })
+        return box
     }
 
-    private fun cellOf(name: String, selected: Boolean): View {
-        val col = Ui.vbox(this)
-        val cover = CoverView(this, name).apply { chosen = selected; vietHoa = isViet(name) }
-        col.addView(cover, Ui.lp(MATCH_PARENT, WRAP_CONTENT))
-        Covers.get(this, name) { b -> cover.bmp = b }
-        col.addView(Ui.tv(this, name, 12.5f, if (selected) Ui.GOLD else Ui.TEXT).apply {
+    private fun emptyState(message: String, action: String, onAction: () -> Unit) {
+        val box = Ui.vbox(this)
+        box.gravity = Gravity.CENTER_HORIZONTAL
+        box.setPadding(dp(12), dp(28), dp(12), dp(28))
+        box.addView(ToolIcon(this, ToolIcon.Kind.GAMEPAD, MUTED), Ui.lp(dp(52), dp(52)))
+        box.addView(Ui.tv(this, message, 14.5f, MUTED).apply { gravity = Gravity.CENTER }, Ui.lpm(this, 12, 16))
+        box.addView(pillButton(null, action, onAction), Ui.lp(MATCH_PARENT, dp(52)))
+        listHost.addView(box)
+    }
+
+    private fun cell(name: String, selected: Boolean): View {
+        val column = Ui.vbox(this)
+        val frame = FrameLayout(this)
+        val cover = CoverView(this, name)
+        cover.chosen = selected && !editing
+        cover.badge = when {
+            key(name) in savedKeys -> "✓ Việt hóa"
+            key(name) in communityKeys -> "Việt hóa"
+            else -> null
+        }
+        frame.addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        Covers.get(this, name) { bitmap -> cover.bmp = bitmap }
+        if (editing) {
+            val remove = FrameLayout(this)
+            remove.background = rounded(BADGE_RED, 16)
+            remove.addView(ToolIcon(this, ToolIcon.Kind.CLOSE, Ui.TEXT), FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+            frame.addView(remove, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END)
+                .apply { topMargin = dp(6); rightMargin = dp(6) })
+        }
+        column.addView(frame)
+        column.addView(Ui.tv(this, name, 13.5f, Ui.TEXT).apply {
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(0, Ui.dp(this@KhoGameActivity, 6), 0, 0)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, 0)
         })
-        val pl = platLine(name)
-        if (pl.isNotEmpty()) col.addView(Ui.tv(this, pl, 10.5f, Ui.SUB).apply { gravity = Gravity.CENTER; maxLines = 2 })
-        col.setOnClickListener { detail(name) }
-        return col
+        column.contentDescription = name +
+            (if (selected) ", đang chọn" else "") +
+            (if (key(name) in communityKeys) ", có dữ liệu Việt hóa" else "") +
+            (if (editing) ", chạm để bỏ khỏi Đã chơi" else "")
+        clickable(column, 14) {
+            if (editing) {
+                p.removePlayed(name)
+                reloadData()
+            } else pick(name)
+        }
+        if (!editing) column.setOnLongClickListener { detail(name); true }
+        return column
     }
 
-    private fun genreOf(name: String) = Catalog.genreOf(name)
+    // ---------------- chọn game ----------------
+
+    /** Đặt game này làm game đang chơi: hồ sơ riêng của game, tên game và thể loại. */
+    private fun select(name: String, platform: Plat? = null) {
+        val genre = Catalog.genreOf(name)
+        val isNew = !p.profiles.contains(name)
+        if (isNew) p.addProfile(name) else p.profile = name
+        p.game = if (genre.isEmpty()) name else "$name, $genre"
+        p.selectedGameTitle = name
+        if (platform != null) p.selectedPlatform = platform.name
+        else if (isNew) p.selectedPlatform = consolePlatforms.firstOrNull { it in Catalog.platformsOf(name) }?.name ?: "PS5"
+        p.addPlayed(name)
+    }
+
+    /** Tên gõ tay trùng game đã biết (khác chữ hoa thường) thì dùng đúng tên đó, để không tách thành hai hồ sơ. */
+    private fun knownName(typed: String): String {
+        val name = typed.trim()
+        return (p.played + Catalog.GAMES.map { it.first } + community)
+            .firstOrNull { it.equals(name, ignoreCase = true) } ?: name
+    }
+
+    private fun pick(typed: String, platform: Plat? = null, reload: Boolean = false) {
+        val name = knownName(typed)
+        if (name.isEmpty()) return
+        select(name, platform)
+        setResult(RESULT_OK)
+        reloadData()
+        chosenDialog(name, reload)
+    }
+
+    private fun startTranslating() {
+        startActivity(Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("go", true))
+        finish()
+    }
+
+    /** Hộp "Đã chọn game": hiện thật trạng thái tải dữ liệu cộng đồng vào bộ nhớ dịch của game. */
+    private fun chosenDialog(name: String, reload: Boolean) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val box = Ui.vbox(this)
+        box.background = rounded(DIALOG, 30, DIALOG_LINE)
+        box.setPadding(dp(24), dp(24), dp(24), dp(18))
+        box.addView(Ui.tv(this, "Đã chọn $name", 21f, Ui.TEXT, true))
+        box.addView(Ui.tv(this, "Hồ sơ của game này đã sẵn sàng.", 16f, DIALOG_TEXT), Ui.lpm(this, 12, 0))
+        val note = Ui.tv(this, "", 15f, DIALOG_NOTE)
+        box.addView(note, Ui.lpm(this, 16, 0))
+
+        val statusRow = Ui.hbox(this)
+        val spinner = ProgressBar(this)
+        statusRow.addView(spinner, Ui.lp(dp(20), dp(20)).apply { rightMargin = dp(10) })
+        val status = Ui.tv(this, "", 14f, Ui.TEXT, true)
+        statusRow.addView(status, Ui.lp(0, WRAP_CONTENT, 1f))
+        box.addView(statusRow, Ui.lpm(this, 14, 0))
+
+        val extra = Ui.tv(this, "", 15f, GOLD_SOFT, true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44) }
+        box.addView(extra, Ui.lpm(this, 2, 0))
+
+        fun show(noteText: String, statusText: String?, busy: Boolean = false, action: String? = null, onAction: () -> Unit = {}) {
+            note.text = noteText
+            statusRow.visibility = if (statusText == null) View.GONE else View.VISIBLE
+            status.text = statusText.orEmpty()
+            spinner.visibility = if (busy) View.VISIBLE else View.GONE
+            extra.visibility = if (action == null) View.GONE else View.VISIBLE
+            extra.text = action.orEmpty()
+            if (action != null) clickable(extra, 14, onAction)
+        }
+
+        val profile = p.profile
+        val game = PackStore.gameName(p)
+        val platform = p.selectedPlatform
+
+        fun download() {
+            show("Đang tìm dữ liệu cộng đồng cho game này. Bạn có thể bắt đầu dịch ngay, việc tải vẫn chạy tiếp.",
+                "Đang tải dữ liệu cộng đồng…", busy = true)
+            val app = applicationContext
+            Thread {
+                val outcome = CommunitySync.sync(app, Prefs(app), profile, game, platform)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    reloadData()
+                    if (!dialog.isShowing) return@runOnUiThread
+                    when (outcome) {
+                        is CommunitySync.Outcome.Ready -> show(MATCH_NOTE,
+                            if (outcome.changed) "✓ Đã lưu ${outcome.lines} câu vào bộ nhớ dịch của game này."
+                            else "✓ Bộ nhớ dịch của game đang có ${outcome.lines} câu cộng đồng.")
+                        CommunitySync.Outcome.NoData -> show(
+                            "Cộng đồng chưa có dữ liệu Việt hóa cho game này. App sẽ dịch bằng bộ dịch bạn chọn (AI hoặc dịch máy).",
+                            null, action = "Yêu cầu thêm dữ liệu cho game này") { requestGame(name) }
+                        is CommunitySync.Outcome.Failed -> show(
+                            if (outcome.savedLines > 0) MATCH_NOTE
+                            else "Chưa có dữ liệu cộng đồng trên máy. Bạn vẫn chơi được, app dịch bằng bộ dịch đã chọn.",
+                            "Chưa tải được: ${outcome.reason}" +
+                                (if (outcome.savedLines > 0) "\nĐang dùng ${outcome.savedLines} câu đã lưu." else ""),
+                            action = "Thử lại") { download() }
+                    }
+                }
+            }.start()
+        }
+
+        val buttons = Ui.hbox(this)
+        fun dialogButton(label: String, onClick: () -> Unit): TextView =
+            Ui.tv(this, label, 16.5f, GOLD_SOFT, true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                background = rounded(DIALOG_BUTTON, 26)
+                clickable(this, 26, onClick)
+            }
+        buttons.addView(dialogButton("Để sau") { dialog.dismiss() }, Ui.lp(0, dp(52), 1f))
+        buttons.addView(dialogButton("Bắt đầu dịch") { dialog.dismiss(); startTranslating() },
+            Ui.lp(0, dp(52), 1.2f).apply { leftMargin = dp(10) })
+        box.addView(buttons, Ui.lpm(this, 14, 0))
+
+        val scroll = ScrollView(this)
+        scroll.addView(box)
+        dialog.setContentView(scroll)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout((resources.displayMetrics.widthPixels * 0.86f).toInt().coerceAtMost(dp(420)), WRAP_CONTENT)
+            setDimAmount(0.6f)
+        }
+        dialog.show()
+
+        if (!reload && PackStore.cloudRemovedByUser(this, profile, game)) {
+            show("Bạn đã xóa dữ liệu cộng đồng của game này.", null, action = "Tải lại dữ liệu") { download() }
+        } else download()
+    }
+
+    private fun custom() {
+        val input = Ui.field(this, "Tên game bạn đang chơi", query)
+        AlertDialog.Builder(this, R.style.DgDialog)
+            .setTitle("Game khác")
+            .setView(padded(input))
+            .setPositiveButton("Chọn") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) Toast.makeText(this, "Hãy nhập tên game.", Toast.LENGTH_SHORT).show() else pick(name)
+            }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun requestGame(prefill: String) {
+        val input = Ui.field(this, "Tên game bạn muốn có", prefill)
+        val box = padded(input)
+        box.addView(Ui.tv(this, "Yêu cầu được gửi bằng một mục trên trang GitHub của app, cần có tài khoản GitHub.", 13f, Ui.SUB),
+            Ui.lpm(this, 10, 0))
+        AlertDialog.Builder(this, R.style.DgDialog)
+            .setTitle("Yêu cầu thêm game")
+            .setView(box)
+            .setPositiveButton("Mở GitHub") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) Toast.makeText(this, "Hãy nhập tên game.", Toast.LENGTH_SHORT).show()
+                else web("https://github.com/" + com.dichgame.update.Update.REPO + "/issues/new?title=" +
+                    Uri.encode("[Yêu cầu game] $name") + "&body=" +
+                    Uri.encode("Tên game: $name\nMáy chơi: ${p.selectedPlatform}\n\nĐề nghị thêm dữ liệu Việt hóa vào kho cộng đồng."))
+            }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun padded(child: View): LinearLayout = Ui.vbox(this).apply {
+        setPadding(dp(20), dp(10), dp(20), 0)
+        addView(child)
+    }
+
+    // ---------------- chi tiết game ----------------
 
     private fun detail(name: String) {
-        val g = genreOf(name)
-        val (sp, ge, co) = VietHoa.counts(name, g)
-        val cast = VietHoa.castFor(name)
-        val lines = VietHoa.linesFor(name).size
-        Ui.sheet(this) { d ->
+        val genre = Catalog.genreOf(name)
+        val platforms = Catalog.platformsOf(name).intersect(consolePlatforms.toSet())
+        Ui.sheet(this) { sheet ->
             val head = Ui.hbox(this@KhoGameActivity)
             head.gravity = Gravity.TOP
             val big = CoverView(this@KhoGameActivity, name)
-            Covers.get(this@KhoGameActivity, name) { b -> big.bmp = b }
-            head.addView(big, Ui.lp(Ui.dp(this@KhoGameActivity, 108), WRAP_CONTENT))
+            Covers.get(this@KhoGameActivity, name) { bitmap -> big.bmp = bitmap }
+            head.addView(big, Ui.lp(dp(108), WRAP_CONTENT))
             val info = Ui.vbox(this@KhoGameActivity)
             info.addView(Ui.tv(this@KhoGameActivity, name, 21f, Ui.TEXT, true))
-            if (g.isNotEmpty()) info.addView(Ui.tv(this@KhoGameActivity, g.replaceFirstChar { it.uppercase() }, 13.5f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 2, 0))
-            val ps = Catalog.platformsOf(name).intersect(consolePlatforms.toSet())
-            if (ps.isNotEmpty()) {
-                val r = Ui.hbox(this@KhoGameActivity)
-                for (x in ps) r.addView(Ui.badge(this@KhoGameActivity, x.label), Ui.lp(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = Ui.dp(this@KhoGameActivity, 6) })
-                info.addView(r, Ui.lpm(this@KhoGameActivity, 10, 0))
+            if (genre.isNotEmpty()) info.addView(Ui.tv(this@KhoGameActivity,
+                genre.replaceFirstChar { it.uppercase() }, 13.5f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 2, 0))
+            if (platforms.isNotEmpty()) {
+                val row = Ui.hbox(this@KhoGameActivity)
+                for (platform in platforms) row.addView(Ui.badge(this@KhoGameActivity, platform.label),
+                    Ui.lp(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(6) })
+                info.addView(row, Ui.lpm(this@KhoGameActivity, 10, 0))
             }
-            info.addView(Ui.tv(this@KhoGameActivity,
-                if (isViet(name)) "Có thuật ngữ theo game/series" else "Dịch AI theo thể loại",
-                13f, if (isViet(name)) Ui.GOLD else Ui.OK, true), Ui.lpm(this@KhoGameActivity, 10, 0))
-            head.addView(info, Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = Ui.dp(this@KhoGameActivity, 14) })
+            head.addView(info, Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(14) })
             addView(head)
-            // Gói Việt hoá
-            val c = Ui.card(this@KhoGameActivity, 14)
-            c.addView(Ui.tv(this@KhoGameActivity, "📚  Thuật ngữ & câu mẫu", 16f, Ui.GOLD, true))
-            c.addView(Ui.tv(this@KhoGameActivity,
-                "Thuật ngữ: ${sp + ge + co}" + (if (sp > 0) " ($sp theo game/series, $ge theo thể loại, $co chung)" else " ($ge theo thể loại, $co chung)") +
-                    (if (cast.isNotEmpty()) "\nThẻ nhân vật: ${cast.size} người (xưng hô, giọng, nhịp nói)" else "\nChưa có thẻ nhân vật, bạn tự thêm được trong Gói Việt hoá") +
-                    "\nCâu mẫu dùng chung/series: $lines (ví dụ YOU DIED, Quest complete...)",
-                13.5f, Ui.TEXT), Ui.lpm(this@KhoGameActivity, 6, 0))
-            c.addView(Ui.tv(this@KhoGameActivity,
-                "Áp dụng khi dịch AI và dịch trên máy nhằm giữ cách gọi nhất quán. Đây là thuật ngữ và câu mẫu, không phải bản Việt hóa đầy đủ mọi hội thoại. Một số mục dùng chung cho series/thể loại. " +
-                    "Dữ liệu do dự án tự soạn, không phải bản dịch chính thức. Bạn có thể sửa hoặc nhập bộ câu riêng trong mục Gói Việt hoá.", 12f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 6, 0))
-            addView(c, Ui.lpm(this@KhoGameActivity, 12, 0))
-            val defaultPlatform = ps.firstOrNull() ?: Plat.PS5
-            var selectedPlatform = if (PackStore.gameName(p).equals(name, ignoreCase = true))
-                consolePlatforms.firstOrNull { it.name == p.selectedPlatform && (ps.isEmpty() || it in ps) } ?: defaultPlatform
-            else defaultPlatform
-            // File Việt hoá tải về: áp vào game này để khi chơi hiện đúng câu trong file
-            val mine = PackStore.lineCount(this@KhoGameActivity, name)
-            addView(Ui.button(this@KhoGameActivity, "📥  Nhập file Việt hoá của game này") {
-                d.dismiss()
-                this@KhoGameActivity.select(name, selectedPlatform)
-                setResult(RESULT_OK)
-                Toast.makeText(this@KhoGameActivity, "Đã chọn $name. File nhập vào sẽ áp dụng cho game này.", Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this@KhoGameActivity, PackActivity::class.java).putExtra("import", true))
-            }, Ui.lpm(this@KhoGameActivity, 10, 0))
-            addView(Ui.tv(this@KhoGameActivity,
-                (if (mine > 0) "Đã có $mine câu Việt hoá bạn nhập cho game này. " else "") +
-                    "Tải file Việt hoá (en.json + vi.json, strings.xml, .srt...) rồi nhập vào đây: khi chơi, câu nào trên màn hình khớp câu trong file thì hiện đúng bản đó, như chơi bản Việt hoá trên máy tính.",
-                12f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 6, 0))
-            // Cách chơi theo nền tảng
-            val start = selectedPlatform
-            val guide = Ui.tv(this@KhoGameActivity, RemotePlay.guide(start), 13f, Ui.TEXT)
-            val appsBox = Ui.vbox(this@KhoGameActivity)
-            val nguonBox = Ui.vbox(this@KhoGameActivity)
-            fun showNguon(pl: Plat, game: String) {
-                nguonBox.removeAllViews()
-                for (n in NguonVietHoa.forPlatform(pl)) {
-                    val row = Ui.vbox(this@KhoGameActivity)
-                    row.background = Ui.bg(this@KhoGameActivity, Ui.CARD2, 14, Ui.LINE, 1)
-                    val pd = Ui.dp(this@KhoGameActivity, 12)
-                    row.setPadding(pd, pd, pd, pd)
-                    row.addView(Ui.tv(this@KhoGameActivity, n.name, 14.5f, Ui.TEXT, true))
-                    row.addView(Ui.tv(this@KhoGameActivity, n.note, 12f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 2, 0))
-                    val br = Ui.hbox(this@KhoGameActivity)
-                    br.addView(Ui.button(this@KhoGameActivity, "Mở trang") { web(n.url) }, Ui.lp(0, WRAP_CONTENT, 1f))
-                    val su = NguonVietHoa.searchUrl(n, game)
-                    if (su != null) br.addView(Ui.button(this@KhoGameActivity, "Tìm game này") { web(su) },
-                        Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = Ui.dp(this@KhoGameActivity, 8) })
-                    row.addView(br, Ui.lpm(this@KhoGameActivity, 8, 0))
-                    nguonBox.addView(row, Ui.lpm(this@KhoGameActivity, 6, 0))
+
+            val fallback = platforms.firstOrNull() ?: Plat.PS5
+            var chosenPlatform = if (PackStore.gameName(p).equals(name, ignoreCase = true))
+                consolePlatforms.firstOrNull { it.name == p.selectedPlatform && (platforms.isEmpty() || it in platforms) } ?: fallback
+            else fallback
+
+            addView(dataCard(name, sheet) { chosenPlatform }, Ui.lpm(this@KhoGameActivity, 12, 0))
+            addView(termsCard(name, genre), Ui.lpm(this@KhoGameActivity, 10, 0))
+
+            val guide = Ui.tv(this@KhoGameActivity, "", 13f, Ui.TEXT)
+            val apps = Ui.vbox(this@KhoGameActivity)
+            val sources = Ui.vbox(this@KhoGameActivity)
+            val chips = Ui.hbox(this@KhoGameActivity)
+            fun showPlatform(selected: Plat) {
+                chosenPlatform = selected
+                chips.removeAllViews()
+                for (platform in consolePlatforms) {
+                    val on = platform == selected
+                    val chip = Ui.tv(this@KhoGameActivity, platform.label, 13.5f, if (on) ON_GOLD else Ui.TEXT, on).apply {
+                        gravity = Gravity.CENTER
+                        minWidth = dp(72)
+                        background = if (on) Ui.goldBg(this@KhoGameActivity, 22) else Ui.bg(this@KhoGameActivity, Ui.CARD2, 22, Ui.LINE, 1)
+                    }
+                    clickable(chip, 22) { showPlatform(platform) }
+                    chips.addView(chip, Ui.lp(WRAP_CONTENT, dp(44)).apply { rightMargin = dp(8) })
                 }
-            }
-            fun showApps(pl: Plat) {
-                guide.text = RemotePlay.guide(pl)
-                appsBox.removeAllViews()
-                for (a in RemotePlay.forPlatform(pl)) appsBox.addView(Ui.button(this@KhoGameActivity, "${a.name}  ·  ${a.desc}") { openApp(a) }, Ui.lpm(this@KhoGameActivity, 6, 0))
-                showNguon(pl, name)
+                guide.text = RemotePlay.guide(selected)
+                apps.removeAllViews()
+                for (app in RemotePlay.forPlatform(selected)) apps.addView(
+                    Ui.button(this@KhoGameActivity, "${app.name}  ·  ${app.desc}") { openApp(app) }, Ui.lpm(this@KhoGameActivity, 6, 0))
+                showSources(sources, selected, name)
             }
             addView(Ui.tv(this@KhoGameActivity, "Cách chơi và dịch", 16f, Ui.TEXT, true), Ui.lpm(this@KhoGameActivity, 14, 6))
-            val pr = Ui.hbox(this@KhoGameActivity)
-            val hs = HorizontalScrollView(this@KhoGameActivity).apply { isHorizontalScrollBarEnabled = false; addView(pr) }
-            fun drawPlat(sel: Plat) {
-                pr.removeAllViews()
-                for (x in consolePlatforms) {
-                    val on = x == sel
-                    pr.addView(TextView(this@KhoGameActivity).apply {
-                        text = x.label; textSize = 13f; gravity = Gravity.CENTER
-                        setTextColor(if (on) Color.parseColor("#2A1A08") else Ui.TEXT)
-                        background = if (on) Ui.goldBg(this@KhoGameActivity, 16) else Ui.bg(this@KhoGameActivity, Ui.CARD2, 16, Ui.LINE, 1)
-                        setPadding(Ui.dp(this@KhoGameActivity, 14), Ui.dp(this@KhoGameActivity, 6), Ui.dp(this@KhoGameActivity, 14), Ui.dp(this@KhoGameActivity, 6))
-                        setOnClickListener { selectedPlatform = x; drawPlat(x); showApps(x) }
-                    }, Ui.lp(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = Ui.dp(this@KhoGameActivity, 6) })
-                }
-            }
-            drawPlat(start)
-            addView(hs)
+            addView(HorizontalScrollView(this@KhoGameActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            })
             addView(guide, Ui.lpm(this@KhoGameActivity, 8, 0))
-            addView(appsBox)
-            showApps(start)
+            addView(apps)
             addView(Ui.tv(this@KhoGameActivity,
-                "Thông tin nền tảng chỉ để tham khảo, có thể đã thay đổi. Game PS4 chạy được trên PS5 và game Xbox One chạy được trên Xbox Series nhờ tương thích ngược.", 11.5f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 10, 0))
-            // Bản Việt hoá (mod) của cộng đồng: chỉ liên kết ra trang gốc, theo nền tảng đang chọn ở trên
-            addView(Ui.tv(this@KhoGameActivity, "Bản Việt hoá của cộng đồng", 16f, Ui.TEXT, true), Ui.lpm(this@KhoGameActivity, 14, 4))
+                "Thông tin máy chơi game chỉ để tham khảo, có thể đã thay đổi. Game PS4 chạy được trên PS5 và game Xbox One chạy được trên Xbox Series nhờ tương thích ngược.",
+                11.5f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 10, 0))
+            addView(Ui.tv(this@KhoGameActivity, "Bản Việt hóa (mod) của cộng đồng", 16f, Ui.TEXT, true), Ui.lpm(this@KhoGameActivity, 14, 4))
             addView(Ui.tv(this@KhoGameActivity,
-                "Các nhóm Việt hoá làm bản vá (mod) sửa chữ trong chính file game, cài vào game bạn đã có. Đó là việc khác với dịch phụ đề của app này; " +
-                    "dùng được cả hai cùng lúc. App chỉ mở trang gốc của họ, không tải hộ hay chép lại nội dung.", 12f, Ui.SUB))
-            addView(nguonBox, Ui.lpm(this@KhoGameActivity, 4, 0))
+                "Các nhóm Việt hóa làm bản vá sửa chữ trong chính file game, cài vào game bạn đã có. Đó là việc khác với dịch phụ đề của app này và dùng được cùng lúc. " +
+                    "App chỉ mở trang gốc của họ, không tải hộ hay chép lại nội dung.", 12f, Ui.SUB))
+            addView(sources, Ui.lpm(this@KhoGameActivity, 4, 0))
             addView(Ui.tv(this@KhoGameActivity, NguonVietHoa.SAFETY, 11.5f, Ui.SUB), Ui.lpm(this@KhoGameActivity, 8, 0))
-            // Chọn
-            addView(Ui.button(this@KhoGameActivity, "Chọn game này", true) { d.dismiss(); choose(name, false, selectedPlatform) }, Ui.lpm(this@KhoGameActivity, 16, 0))
-            addView(Ui.button(this@KhoGameActivity, "Chọn và dịch ngay") { d.dismiss(); choose(name, true, selectedPlatform) }, Ui.lpm(this@KhoGameActivity, 8, 0))
+            showPlatform(chosenPlatform)
+
+            addView(Ui.button(this@KhoGameActivity, "Chọn game này", true) { sheet.dismiss(); pick(name, chosenPlatform) },
+                Ui.lpm(this@KhoGameActivity, 16, 0))
             addView(Ui.button(this@KhoGameActivity, "Sao chép tên game") {
-                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("game", name))
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("game", name))
                 Toast.makeText(this@KhoGameActivity, "Đã sao chép: $name", Toast.LENGTH_SHORT).show()
             }, Ui.lpm(this@KhoGameActivity, 8, 0))
+        }
+    }
+
+    private fun dataCard(name: String, sheet: Dialog, platform: () -> Plat): View {
+        val card = Ui.card(this, 14)
+        card.addView(Ui.tv(this, "Dữ liệu dịch cộng đồng", 16f, Ui.GOLD, true))
+        val lines = PackStore.cloudLineCount(this, name, name)
+        card.addView(Ui.tv(this,
+            when {
+                lines > 0 -> "Đã lưu $lines câu trong bộ nhớ dịch của game này, dùng được cả khi mất mạng."
+                PackStore.cloudRemovedByUser(this, name, name) -> "Bạn đã xóa dữ liệu cộng đồng của game này."
+                else -> "Chưa có dữ liệu cộng đồng của game này trên máy."
+            }, 13.5f, Ui.TEXT), Ui.lpm(this, 6, 10))
+        card.addView(Ui.button(this, if (lines > 0) "Cập nhật dữ liệu" else "Tải dữ liệu") {
+            sheet.dismiss()
+            pick(name, platform(), reload = true)
+        })
+        card.addView(Ui.button(this, "Bộ nhớ dịch của game này") {
+            sheet.dismiss()
+            select(name, platform())
+            setResult(RESULT_OK)
+            Toast.makeText(this, "Đã chọn $name.", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, PackActivity::class.java))
+        }, Ui.lpm(this, 8, 0))
+        if (lines > 0) card.addView(Ui.button(this, "Xóa dữ liệu cộng đồng đã lưu") {
+            AlertDialog.Builder(this, R.style.DgDialog)
+                .setMessage("Xóa $lines câu cộng đồng của $name? Câu bạn tự sửa và bộ nhớ AI được giữ.")
+                .setPositiveButton("Xóa") { _, _ ->
+                    PackStore.deleteCloud(this, name, name)
+                    sheet.dismiss()
+                    reloadData()
+                }
+                .setNegativeButton("Hủy", null).show()
+        }, Ui.lpm(this, 8, 0))
+        return card
+    }
+
+    private fun termsCard(name: String, genre: String): View {
+        val (own, byGenre, common) = VietHoa.counts(name, genre)
+        val cast = VietHoa.castFor(name)
+        val samples = VietHoa.linesFor(name).size
+        val card = Ui.card(this, 14)
+        card.addView(Ui.tv(this, "Thuật ngữ và câu mẫu có sẵn", 16f, Ui.GOLD, true))
+        card.addView(Ui.tv(this,
+            "Thuật ngữ: ${own + byGenre + common} ($own theo game/series, $byGenre theo thể loại, $common dùng chung)" +
+                (if (cast.isNotEmpty()) "\nThẻ nhân vật: ${cast.size} người" else "") +
+                "\nCâu mẫu dùng chung hoặc theo series: $samples", 13.5f, Ui.TEXT), Ui.lpm(this, 6, 0))
+        card.addView(Ui.tv(this,
+            "Giúp giữ cách gọi nhất quán khi dịch. Đây là thuật ngữ và câu mẫu do dự án tự soạn, không phải bản Việt hóa đầy đủ và không phải bản dịch chính thức.",
+            12f, Ui.SUB), Ui.lpm(this, 6, 0))
+        return card
+    }
+
+    private fun showSources(host: LinearLayout, platform: Plat, game: String) {
+        host.removeAllViews()
+        for (source in NguonVietHoa.forPlatform(platform)) {
+            val card = Ui.vbox(this)
+            card.background = Ui.bg(this, Ui.CARD2, 14, Ui.LINE, 1)
+            card.setPadding(dp(12), dp(12), dp(12), dp(12))
+            card.addView(Ui.tv(this, source.name, 14.5f, Ui.TEXT, true))
+            card.addView(Ui.tv(this, source.note, 12f, Ui.SUB), Ui.lpm(this, 2, 0))
+            val row = Ui.hbox(this)
+            row.addView(Ui.button(this, "Mở trang") { web(source.url) }, Ui.lp(0, WRAP_CONTENT, 1f))
+            val search = NguonVietHoa.searchUrl(source, game)
+            if (search != null) row.addView(Ui.button(this, "Tìm game này") { web(search) },
+                Ui.lp(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+            card.addView(row, Ui.lpm(this, 8, 0))
+            host.addView(card, Ui.lpm(this, 6, 0))
         }
     }
 
@@ -299,45 +777,42 @@ class KhoGameActivity : Activity() {
         }
     }
 
-    private fun openApp(a: RemoteApp) {
-        val li = packageManager.getLaunchIntentForPackage(a.pkg)
-        if (li != null) { startActivity(li); return }
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${a.pkg}"))) } catch (_: Exception) {
-            web("https://play.google.com/store/apps/details?id=${a.pkg}")
+    private fun openApp(app: RemoteApp) {
+        val launch = packageManager.getLaunchIntentForPackage(app.pkg)
+        if (launch != null) { startActivity(launch); return }
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${app.pkg}"))) } catch (_: Exception) {
+            web("https://play.google.com/store/apps/details?id=${app.pkg}")
         }
     }
 
-    /** Đặt game này làm game đang chơi: hồ sơ riêng của game, tên game và thể loại. */
-    private fun select(name: String, platform: Plat? = null) {
-        val g = genreOf(name)
-        if (p.profiles.contains(name)) p.profile = name else p.addProfile(name)
-        p.game = if (g.isEmpty()) name else "$name, $g"
-        p.selectedGameTitle = name
-        p.selectedPlatform = platform?.name ?: consolePlatforms.firstOrNull { it in Catalog.platformsOf(name) }?.name ?: "PS5"
-        p.addPlayed(name)
-    }
+    private companion object {
+        const val TAB_PLAYED = 0
+        const val TAB_ALL = 1
+        const val TAB_VIET = 2
+        const val COLUMNS = 3
+        const val SKELETON_ROWS = 2
+        const val REQUEST_PROFILE = 8
+        const val STATE_TAB = "kho_tab"
+        const val STATE_QUERY = "kho_query"
+        const val MATCH_NOTE = "Lưu ý Việt hóa: app đọc chữ tiếng Anh trên màn hình rồi so với dữ liệu cộng đồng đã lưu cho game này. " +
+            "Câu đọc sai chữ hoặc không khớp vẫn do bộ dịch bạn chọn (AI hoặc dịch máy) xử lý."
 
-    private fun choose(name: String, go: Boolean, platform: Plat? = null) {
-        select(name, platform)
-        Toast.makeText(this, "Đã chọn $name. Gói Việt hoá của game đang được dùng.", Toast.LENGTH_SHORT).show()
-        setResult(RESULT_OK)
-        if (go) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("go", true))
-        finish()
-    }
-
-    private fun custom() {
-        val et = Ui.field(this, "Tên game bạn đang chơi", "")
-        val box = Ui.vbox(this)
-        val pad = Ui.dp(this, 20)
-        box.setPadding(pad, pad / 2, pad, 0)
-        box.addView(et)
-        AlertDialog.Builder(this, R.style.DgDialog)
-            .setTitle("Game khác")
-            .setView(box)
-            .setPositiveButton("Chọn") { _, _ ->
-                val n = et.text.toString().trim()
-                if (n.isEmpty()) Toast.makeText(this, "Hãy nhập tên game.", Toast.LENGTH_SHORT).show() else choose(n, false)
-            }
-            .setNegativeButton("Hủy", null).show()
+        val BACKDROP = Color.parseColor("#0B0B0A")
+        val SHEET = Color.parseColor("#1C1B19")
+        val FIELD = Color.parseColor("#2C2A27")
+        val TRACK = Color.parseColor("#282623")
+        val SEGMENT_ON = Color.parseColor("#66635E")
+        val ROUND_FILL = Color.parseColor("#35322E")
+        val PILL_FILL = Color.parseColor("#232220")
+        val PILL_LINE = Color.parseColor("#4A453E")
+        val GOLD_SOFT = CoverView.SELECT_GOLD
+        val ON_GOLD = Color.parseColor("#2A1A08")
+        val BADGE_RED = CoverView.BADGE_RED
+        val MUTED = Color.parseColor("#A29E97")
+        val DIALOG = Color.parseColor("#F73A3835")
+        val DIALOG_LINE = Color.parseColor("#33FFFFFF")
+        val DIALOG_TEXT = Color.parseColor("#E4E0DA")
+        val DIALOG_NOTE = Color.parseColor("#C4C0B9")
+        val DIALOG_BUTTON = Color.parseColor("#2A2825")
     }
 }

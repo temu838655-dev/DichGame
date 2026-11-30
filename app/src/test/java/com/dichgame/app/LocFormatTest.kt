@@ -119,4 +119,25 @@ class LocFormatTest {
         assertEquals(3, j.pairs.size)
         assertTrue(j.pairs.contains("Wait, what?" to "Khoan, gì cơ?"))
     }
+
+    @Test fun formattingTagsAreNotVariables() {
+        assertTrue(!LineClean.hasVars("{i}Wait{/i} for me"))
+        assertTrue(!LineClean.hasVars("§YGold§! and {color=#f00}red{/color}"))
+        assertTrue(LineClean.hasVars("Xin chào [player]"))
+        assertTrue(LineClean.hasVars("Hello {name}"))
+        assertEquals("Wait for me", LineClean.clean("{i}Wait{/i} §Yfor§! me"))
+    }
+
+    @Test fun communityRowsAreCleanedAndUnusableOnesDropped() {
+        val kept = LocFormat.filter(listOf(
+            "<b>Open the gate</b>" to "Mở cổng",
+            "Hello {name}" to "Chào {name}",
+            "Same text" to "Same text",
+            "100 / 200" to "100 / 200"
+        ), "cloud")
+        assertEquals(listOf("Open the gate" to "Mở cổng"), kept.pairs)
+        assertEquals(1, kept.withVariables)
+        assertEquals(1, kept.untranslated)
+        assertEquals(1, kept.noText)
+    }
 }
