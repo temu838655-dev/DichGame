@@ -388,7 +388,7 @@ class KhoGameActivity : Activity() {
                 val cover = object : View(this) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                         val width = View.MeasureSpec.getSize(widthMeasureSpec)
-                        setMeasuredDimension(width, (width * 1.36f).toInt())
+                        setMeasuredDimension(width, (width * CoverView.RATIO).toInt())
                     }
                 }
                 cover.background = rounded(FIELD, 14)
@@ -444,8 +444,9 @@ class KhoGameActivity : Activity() {
                 .apply { topMargin = dp(6); rightMargin = dp(6) })
         }
         column.addView(frame)
-        column.addView(Ui.tv(this, name, 13.5f, Ui.TEXT).apply {
+        column.addView(Ui.tv(this, name, 14f, Ui.TEXT).apply {
             gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(8), 0, 0)

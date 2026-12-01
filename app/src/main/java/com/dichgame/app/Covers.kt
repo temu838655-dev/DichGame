@@ -233,7 +233,7 @@ class CoverView(c: Context, private val title: String) : View(c) {
 
     override fun onMeasure(w: Int, h: Int) {
         val ws = MeasureSpec.getSize(w)
-        setMeasuredDimension(ws, (ws * 1.36f).toInt())
+        setMeasuredDimension(ws, (ws * RATIO).toInt())
     }
 
     override fun onDraw(cv: Canvas) {
@@ -332,6 +332,8 @@ class CoverView(c: Context, private val title: String) : View(c) {
     }
 
     companion object {
+        /** Cao/rộng của ô ảnh bìa, đúng tỉ lệ ảnh dọc 600x900. */
+        const val RATIO = 1.5f
         val SELECT_GOLD = Color.parseColor("#FFD99A")
         val BADGE_RED = Color.parseColor("#F26B6B")
     }

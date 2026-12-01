@@ -233,36 +233,37 @@ kho_open() { adb shell "am start -W -n $PKG/.KhoGameActivity $1" >/dev/null 2>&1
 tap_here() {                                          # bấm phần tử đang thấy, không cuộn
   local c; c=$(ui_center "$1"); [ -n "$c" ] || return 1; adb shell input tap $c; sleep 2
 }
+kho_shot() { ui_dump >/dev/null; sleep 1; shot "$1"; }  # đóng hộp ANR của máy giả lập trước khi chụp
 kho() {
   local F="$OUT/kho-fail.txt"
   : > "$F"
   set_prefs ""
   adb logcat -c
-  kho_open "--ei tab 1"; sleep 30; shot kho-tatca       # lần đầu tải ảnh bìa nên chờ lâu
-  swipe_up; sleep 12; shot kho-tatca-2
+  kho_open "--ei tab 1"; sleep 30; kho_shot kho-tatca       # lần đầu tải ảnh bìa nên chờ lâu
+  swipe_up; sleep 12; kho_shot kho-tatca-2
   adb shell am force-stop "$PKG"
-  kho_open "--ei tab 2"; sleep 12; shot kho-viethoa
+  kho_open "--ei tab 2"; sleep 12; kho_shot kho-viethoa
   adb shell am force-stop "$PKG"
-  kho_open "--es detail 'Elden Ring'"; sleep 8; shot kho-detail-1
-  swipe_up; shot kho-detail-2
+  kho_open "--es detail 'Elden Ring'"; sleep 8; kho_shot kho-detail-1
+  swipe_up; kho_shot kho-detail-2
   adb shell am force-stop "$PKG"
-  kho_open "--es pick 'Elden Ring'"; sleep 15; shot kho-chon
+  kho_open "--es pick 'Elden Ring'"; sleep 15; kho_shot kho-chon
   ui_has "Đã chọn Elden Ring" || echo "Kho game: không hiện hộp Đã chọn Elden Ring" >> "$F"
   ui_has "Bắt đầu dịch" || echo "Kho game: hộp chọn game thiếu nút Bắt đầu dịch" >> "$F"
   tap_here "Để sau" || echo "Kho game: không bấm được Để sau" >> "$F"
   ui_has "Kho game" || echo "Kho game: bấm Để sau xong không còn ở Kho game" >> "$F"
-  shot kho-da-chon
+  kho_shot kho-da-chon
   adb shell am force-stop "$PKG"
-  kho_open "--es pick 'Grand Theft Auto VI'"; sleep 25; shot kho-chon-gta6
+  kho_open "--es pick 'Grand Theft Auto VI'"; sleep 25; kho_shot kho-chon-gta6
   adb shell am force-stop "$PKG"
-  kho_open "--ei tab 0"; sleep 8; shot kho-dachoi
+  kho_open "--ei tab 0"; sleep 8; kho_shot kho-dachoi
   tap_here "Sửa" || echo "Kho game: không bấm được Sửa" >> "$F"
-  shot kho-sua
+  kho_shot kho-sua
   ui_has "Xong" || echo "Kho game: bấm Sửa không vào chế độ sửa" >> "$F"
   adb shell am force-stop "$PKG"
-  start PackActivity; shot kho-bonho-1
+  start PackActivity; kho_shot kho-bonho-1
   ui_has "Bộ nhớ dịch" || echo "Không mở được màn Bộ nhớ dịch" >> "$F"
-  swipe_up; shot kho-bonho-2
+  swipe_up; kho_shot kho-bonho-2
   adb shell am force-stop "$PKG"
   adb logcat -d 2>&1 | grep -A8 "FATAL EXCEPTION" | head -40 >> "$F"
   [ -s "$F" ] || rm -f "$F"
