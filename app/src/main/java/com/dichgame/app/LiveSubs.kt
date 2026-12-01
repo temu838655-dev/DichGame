@@ -116,6 +116,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     private var activeGameContext = ""
     private var langTrack: LangSwitchTracker? = null
     private var pendingLang: String? = null
+    private val langSwitchEpoch = TranslationCallbackEpoch()
     private val retired = ArrayList<TextTranslator>()
     private val fusion = SubtitleFusion()
     private val rate = SubtitlePacer.SpeechRate()
@@ -299,6 +300,8 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         val context = gameContext(p)
         if (context == activeGameContext) return false
         activeGameContext = context
+        langSwitchEpoch.invalidate()
+        pendingLang = null
         speakers = SpeakerBook(PackStore.cast(p).map { it.name } + p.detectedSpeakers())
         translateToken++
         translating = false
@@ -563,6 +566,8 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
                 SubtitleFusion.Kind.HOLD -> {}
                 SubtitleFusion.Kind.SHOW -> fresh.add(Line(o.speaker, o.text, nameLike, o.src))
                 SubtitleFusion.Kind.REPLACE -> {
+                    // đưa các câu đứng trước vào hàng chờ trước, kẻo bản sửa chen lên trên
+                    if (fresh.isNotEmpty()) { enqueue(fresh.toList(), speechMs, seenAt, false); fresh.clear() }
                     if (o.src == Src.MIXED) stats.inc("ghep")
                     enqueue(listOf(Line(o.speaker, o.text, nameLike, o.src)), speechMs, seenAt, true)
                 }
@@ -572,15 +577,19 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
 
     private fun enqueue(lines: List<Line>, speechMs: Long, seenAt: Long, replace: Boolean) {
         if (lines.isEmpty()) return
-        var rep = replace
-        if (replace) {
-            val removed = jobs.removeAll { j -> j.lines.any { a -> lines.any { b -> fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE } } }
-            if (removed) rep = false
-        }
         var ms = speechMs
         if (ms == 0L && rate.cps > 0f) ms = (lines.sumOf { l -> l.text.count { c -> !c.isWhitespace() } } * 1000f / rate.cps).toLong()
+        if (replace) {
+            // bản cũ còn đang chờ dịch thì thay đúng chỗ của nó: vừa không hiện cả hai, vừa không đảo thứ tự lời thoại
+            val replaced = jobs.replaceRelatedPreservingPosition(Job(lines, lines[0].src, ms, false, seenAt)) { j ->
+                j.lines.any { a -> lines.any { b ->
+                    subtitleSpeakersMayMatch(a.speaker, b.speaker) && fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
+                } }
+            }
+            if (replaced) { pump(); return }
+        }
         while (jobs.size >= maxJobs) { jobs.removeFirst(); stats.inc("hang_day") }
-        jobs.addLast(Job(lines, lines[0].src, ms, rep, seenAt))
+        jobs.addLast(Job(lines, lines[0].src, ms, replace, seenAt))
         pump()
     }
 
@@ -591,13 +600,14 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         pacer.poll(now)?.let { render(it) }
         if (translating) {
             if (now - translatingSince < 30_000L) return
-            translating = false; stats.inc("dich_treo")
+            // hủy quyền của yêu cầu cũ: trả lời muộn không được ghi đè phụ đề mới
+            translating = false; translateToken++; stats.inc("dich_treo")
         }
         val w = jobs.pollFirst() ?: return
         translating = true
         translatingSince = now
         val token = ++translateToken
-        translateLines(w) { cards ->
+        translateLines(w, token) { cards ->
             if (token != translateToken || !running) return@translateLines
             translating = false
             deliver(w, cards)
@@ -605,10 +615,12 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         }
     }
 
-    private fun translateLines(w: Job, done: (List<Card>) -> Unit) {
+    private fun translateLines(w: Job, token: Int, done: (List<Card>) -> Unit) {
         val t = tt
         val out = ArrayList<Card>()
         fun next(i: Int) {
+            // việc đã bị hủy (đổi game, quá hạn) thì không gọi dịch cho các dòng còn lại
+            if (!running || token != translateToken) return
             if (i >= w.lines.size) { done(out); return }
             val line = w.lines[i]
             if (t == null) {
@@ -699,10 +711,16 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
             LangDetect.scriptOfLang(newLang) == 'L' && LangDetect.scriptOfLang(lang) == 'L'
         if (!ok) { langTrack?.current = lang; return }
         pendingLang = newLang
+        val epoch = langSwitchEpoch.begin()
         val t2 = TextTranslator(act, Prefs(act), newLang)
         t2.prepare { done ->
+            // đã đổi game hoặc đã yêu cầu ngôn ngữ mới hơn trong lúc tải: bỏ bộ dịch này
+            if (!running || !langSwitchEpoch.isCurrent(epoch)) {
+                runCatching { t2.close() }
+                return@prepare
+            }
             pendingLang = null
-            if (!running || !done) {
+            if (!done) {
                 runCatching { t2.close() }
                 langTrack?.current = lang
                 return@prepare

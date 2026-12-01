@@ -59,7 +59,7 @@ class TvActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         // Cập nhật ngay trong app: số bản dựng và tên file APK của app TV trong bản phát hành
-        Updater.init(applicationContext, BuildConfig.BUILD_NO, "DichGame-TV.apk")
+        Updater.init(applicationContext, BuildConfig.BUILD_NO, "DichGame-TV.apk", requireArm64 = false)
         // Chỉ bản debug (kiểm thử trên máy giả lập): kiểm tra bản mới ở máy chủ giả thay vì GitHub
         if (BuildConfig.DEBUG) intent?.getStringExtra("dg_update_api")?.let {
             com.dichgame.update.Update.testApi = it

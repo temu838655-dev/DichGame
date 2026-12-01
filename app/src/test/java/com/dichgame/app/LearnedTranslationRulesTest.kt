@@ -48,4 +48,10 @@ class LearnedTranslationRulesTest {
         val b = LearnedTranslationRules.key("GTA VI", "en", null, false, "Don't shoot?")
         assertNotEquals(a, b)
     }
+
+    @Test fun bulkClearNeverTakesCorrectionsTypedByTheUser() {
+        val entries = listOf("auto1" to false, "fixed" to true, "auto2" to false)
+        assertEquals(listOf("auto1", "auto2"), LearnedTranslationRules.clearableKeys(entries))
+        assertEquals(emptyList<String>(), LearnedTranslationRules.clearableKeys(listOf("fixed" to true)))
+    }
 }

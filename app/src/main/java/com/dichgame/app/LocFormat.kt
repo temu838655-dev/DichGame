@@ -3,12 +3,8 @@ package com.dichgame.app
 import java.util.Locale
 
 /**
- * Đọc các file chữ của game (bảng chữ gốc và bảng chữ đã Việt hoá) và ghép hai file thành các cặp "câu gốc = câu Việt hoá".
- * Dùng khi người dùng tải về file Việt hoá của một game (ví dụ en.json + vi.json, strings.xml, .properties, .srt)
- * rồi áp vào game đó, để lúc chơi câu nào trên màn hình khớp thì hiện đúng bản Việt hoá trong file, như khi chơi bản Việt hoá trên máy tính.
- *
- * Chỉ đọc được file CHỮ có cấu trúc. Bản vá nhị phân (.exe, .pak, .assets, .locres, .xdelta...) sửa thẳng file game thì không đọc được.
- * Không phụ thuộc Android.
+ * Đọc bảng chữ có cấu trúc và làm sạch các cặp "câu gốc = câu Việt hoá". App dùng [filter] để làm sạch
+ * dữ liệu cộng đồng trước khi lưu vào bộ nhớ dịch. Không phụ thuộc Android.
  */
 object LocFormat {
     /** Một file chữ đã đọc: danh sách (khoá, chữ) theo đúng thứ tự trong file. [kind]: json, xml, strings, props, srt, lines, csv. */

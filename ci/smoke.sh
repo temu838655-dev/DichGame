@@ -228,6 +228,54 @@ caidat() {  # 4 trang Cài đặt, Giọng đọc, Phụ đề, Hồ sơ game v�
   [ -s "$F" ] || rm -f "$F"
 }
 
+# --- Kho game: ba tab, bảng chi tiết, hộp "Đã chọn game" và màn Bộ nhớ dịch (extra chỉ có ở bản debug) ---
+kho_open() { adb shell "am start -W -n $PKG/.KhoGameActivity $1" >/dev/null 2>&1; }  # tên có dấu cách phải bọc nháy đơn trong $1
+tap_here() {                                          # bấm phần tử đang thấy, không cuộn
+  local c; c=$(ui_center "$1"); [ -n "$c" ] || return 1; adb shell input tap $c; sleep 2
+}
+kho_shot() { ui_dump >/dev/null; sleep 1; shot "$1"; }  # đóng hộp ANR của máy giả lập trước khi chụp
+kho() {
+  local F="$OUT/kho-fail.txt"
+  : > "$F"
+  set_prefs ""
+  adb logcat -c
+  kho_open "--ei tab 1"; sleep 30; kho_shot kho-tatca       # lần đầu tải ảnh bìa nên chờ lâu
+  swipe_up; sleep 12; kho_shot kho-tatca-2
+  adb shell am force-stop "$PKG"
+  kho_open "--ei tab 2"; sleep 12; kho_shot kho-viethoa
+  adb shell am force-stop "$PKG"
+  kho_open "--es detail 'Elden Ring'"; sleep 8; kho_shot kho-detail-1
+  swipe_up; kho_shot kho-detail-2
+  adb shell am force-stop "$PKG"
+  kho_open "--es pick 'Elden Ring'"; sleep 15; kho_shot kho-chon
+  ui_has "Đã chọn Elden Ring" || echo "Kho game: không hiện hộp Đã chọn Elden Ring" >> "$F"
+  ui_has "Bắt đầu dịch" || echo "Kho game: hộp chọn game thiếu nút Bắt đầu dịch" >> "$F"
+  tap_here "Để sau" || echo "Kho game: không bấm được Để sau" >> "$F"
+  ui_has "Kho game" || echo "Kho game: bấm Để sau xong không còn ở Kho game" >> "$F"
+  kho_shot kho-da-chon
+  adb shell am force-stop "$PKG"
+  kho_open "--es pick 'Grand Theft Auto VI'"; sleep 25; kho_shot kho-chon-gta6
+  adb shell am force-stop "$PKG"
+  kho_open "--ei tab 0"; sleep 8; kho_shot kho-dachoi
+  tap_here "Sửa" || echo "Kho game: không bấm được Sửa" >> "$F"
+  kho_shot kho-sua
+  ui_has "Xong" || echo "Kho game: bấm Sửa không vào chế độ sửa" >> "$F"
+  adb shell am force-stop "$PKG"
+  start PackActivity; kho_shot kho-bonho-1
+  ui_has "Bộ nhớ dịch" || echo "Không mở được màn Bộ nhớ dịch" >> "$F"
+  swipe_up; kho_shot kho-bonho-2
+  adb shell am force-stop "$PKG"
+  adb logcat -d 2>&1 | grep -A8 "FATAL EXCEPTION" | head -40 >> "$F"
+  [ -s "$F" ] || rm -f "$F"
+}
+
+if [ "${SMOKE_ONLY:-}" = "kho" ]; then
+  kho
+  adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
+  grep -q "dichgame" "$OUT/crash.txt" || : > "$OUT/crash.txt"
+  exit 0
+fi
+
 if [ "${SMOKE_ONLY:-}" = "caidat" ]; then
   caidat
   adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
@@ -501,17 +549,7 @@ adb logcat -d 2>&1 | grep -E "FATAL EXCEPTION|AndroidRuntime" | head -20 >> "$OU
 [ -s "$OUT/quality-fail.txt" ] || rm -f "$OUT/quality-fail.txt"
 adb shell am force-stop "$PKG"
 
-# Kho game Việt hoá: lọc theo nền tảng và bảng chi tiết một game (extra chỉ có ở bản debug)
-adb shell am force-stop "$PKG"
-# ảnh bìa tải từ Steam: chờ lâu hơn lần đầu, các lần sau lấy từ bộ nhớ đệm
-adb shell am start -W -n "$PKG/.KhoGameActivity" --es plat steam >/dev/null 2>&1; sleep 30; shot kho-steam
-swipe_up; sleep 12; shot kho-steam-2
-adb shell am force-stop "$PKG"
-adb shell am start -W -n "$PKG/.KhoGameActivity" --es plat xbox >/dev/null 2>&1; sleep 8; shot kho-xbox
-adb shell am force-stop "$PKG"
-adb shell am start -W -n "$PKG/.KhoGameActivity" --es detail "Elden Ring" >/dev/null 2>&1; sleep 8; shot kho-detail-1
-swipe_up; shot kho-detail-2
-adb shell am force-stop "$PKG"
+kho
 
 # Thử giọng offline thật trên máy giả lập: app tự tải gói giọng, nạp sherpa-onnx và đọc thử một câu (SelfTest.kt)
 set_prefs ci/prefs-offline.xml

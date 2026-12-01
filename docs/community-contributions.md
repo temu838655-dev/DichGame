@@ -2,7 +2,7 @@
 
 ## Trạng thái hiện tại
 
-Màn hình **Gói Việt hoá → Đóng góp cộng đồng** cho phép người chơi:
+Màn hình **Bộ nhớ dịch → Đóng góp cộng đồng** cho phép người chơi:
 
 - Soạn bản dịch với câu gốc, tiếng Việt và tên người đóng góp tùy chọn.
 - Lưu bản nháp riêng theo hồ sơ và game.
@@ -15,7 +15,7 @@ Dữ liệu hiện được lưu cục bộ trong SharedPreferences của ứng 
 
 - Nút **Lưu bản nháp** không gửi dữ liệu lên Internet.
 - Báo lỗi chỉ được lưu trên thiết bị, chưa vào hàng đợi kiểm duyệt máy chủ.
-- Bản nháp không được trộn vào PackStore, Cloud pack hoặc bộ nhớ dịch.
+- Bản nháp không được trộn vào PackStore, dữ liệu cộng đồng hoặc bộ nhớ dịch.
 - Không bản ghi nào được gắn trạng thái VERIFIED hay được coi là đã kiểm duyệt.
 - Gỡ ứng dụng hoặc xóa dữ liệu ứng dụng có thể làm mất các bản nháp/báo lỗi này.
 

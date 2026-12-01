@@ -12,7 +12,7 @@ import java.util.Locale
  *  - Canon: khoá so khớp câu chịu được lỗi đọc chữ (OCR).
  *  - TransMemory: "bộ nhớ câu thoại", câu nào khớp thì dùng luôn bản Việt hoá chuẩn, khỏi dịch.
  *  - TermMap: bảng thuật ngữ, ép đúng tên riêng cả khi dịch bằng AI lẫn dịch trên máy.
- *  - PackText: đọc và ghi file gói (nhập từ file hoặc link, xuất để chia sẻ).
+ *  - PackText: đọc dữ liệu gói (CSV, văn bản UTF-8) của kho cộng đồng.
  */
 
 private fun isCjk(c: Char): Boolean {
@@ -416,7 +416,7 @@ class TermMap(pairs: List<Pair<String, String>>) {
     }
 }
 
-/** Đọc và ghi file gói Việt hoá (văn bản thường, UTF-8, dễ tự soạn hoặc chia sẻ). */
+/** Đọc dữ liệu gói Việt hoá dạng văn bản. */
 object PackText {
     class Pack(val name: String, val terms: List<Pair<String, String>>, val cast: List<String>, val lines: List<Pair<String, String>>) {
         val isEmpty: Boolean get() = terms.isEmpty() && cast.isEmpty() && lines.isEmpty()
@@ -683,19 +683,5 @@ object PackText {
         val long = p.terms.filter { it.first.split(Regex("\\s+")).size >= 4 || it.first.length >= 28 }
         if (long.isEmpty()) return p
         return Pack(p.name, p.terms - long.toSet(), p.cast, (p.lines + long).take(MAX_LINES))
-    }
-
-    fun format(name: String, terms: String, cast: String, lines: List<Pair<String, String>>): String {
-        val sb = StringBuilder()
-        sb.append("# Gói Việt hoá cho app Dịch game (văn bản thường, UTF-8)\n")
-        sb.append("# [thuật ngữ] gốc = tiếng Việt   |   [nhân vật] Tên = mô tả giọng, xưng hô; nhịp: chậm/vừa/nhanh   |   [câu thoại] câu gốc = câu Việt hoá\n")
-        if (name.isNotBlank()) sb.append("tên: ").append(name.trim()).append('\n')
-        sb.append("\n[thuật ngữ]\n")
-        for (l in terms.lines()) if (l.contains('=')) sb.append(l.trim()).append('\n')
-        sb.append("\n[nhân vật]\n")
-        for (l in cast.lines()) if (l.contains('=')) sb.append(l.trim()).append('\n')
-        sb.append("\n[câu thoại]\n")
-        for ((a, b) in lines) sb.append(a.replace('\n', ' ')).append(" = ").append(b.replace('\n', ' ')).append('\n')
-        return sb.toString()
     }
 }

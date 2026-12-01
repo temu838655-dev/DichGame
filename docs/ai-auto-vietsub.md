@@ -12,10 +12,10 @@ Giao diện có **hai chế độ chính**: **Dịch** và **Thuyết minh**. Tr
 ## ✦ AI Tự động
 
 1. **Tên game**: dùng game đã chọn trong Kho game; nếu trên vùng OCR xuất hiện **nguyên tựa game đủ rõ ở hai lượt quét liên tiếp**, app chuyển sang hồ sơ đúng game. Không đoán game bằng một từ thoại hoặc tự khẳng định truy vấn được tên game đang chạy qua PS5 Remote Play.
-2. **Bộ nhớ**: ưu tiên câu Việt hóa khớp chính xác từ gói game/file người dùng, rồi câu AI đã học đúng game/người nói, tiếp theo kết quả gần đúng có độ tin cậy cao của gói Việt hóa.
+2. **Bộ nhớ**: ưu tiên câu Việt hóa khớp chính xác từ dữ liệu của game và câu người dùng tự sửa, rồi câu AI đã học đúng game/người nói, tiếp theo kết quả gần đúng có độ tin cậy cao của gói Việt hóa.
 3. **Gemini**: chỉ gửi câu chưa có trong bộ nhớ sang Gemini; khi không có khóa sẽ dùng dịch trên máy cho những ngôn ngữ được hỗ trợ. Khóa chính + khóa dự phòng được thử lần lượt ở lỗi 401, 403, 429. Khóa nằm cùng một Google Cloud project có thể cùng hết hạn mức nên không bảo đảm luôn thông qua.
 4. **Ghi nhớ**: chỉ lưu câu AI qua bộ lọc chất lượng; lưu riêng theo hồ sơ game, tên người nói và ngôn ngữ, không trộn GTA V với GTA VI.
-5. **Giọng nhân vật**: giọng Gemini TTS được gán theo nhân vật và lưu ổn định trong hồ sơ game. Người dùng có thể thay giọng cụ thể ở mục Giọng đọc / Gói Việt hóa. Nếu chưa có tên người nói hoặc không dùng TTS Gemini, app dùng giọng mặc định đã chọn.
+5. **Giọng nhân vật**: giọng Gemini TTS được gán theo nhân vật và lưu ổn định trong hồ sơ game. Người dùng có thể thay giọng cụ thể ở mục Giọng đọc / Bộ nhớ dịch. Nếu chưa có tên người nói hoặc không dùng TTS Gemini, app dùng giọng mặc định đã chọn.
 
 **Giới hạn thực tế:** OCR chỉ có thể nhận diện tên game khi hình ảnh được quét chứa chính xác tên game, thường là màn hình tiêu đề. Một số game dùng tên viết tắt/hình logo không đọc được, khi đó chọn thủ công trong Kho game để tránh sai. Phụ đề đã có tiếng Việt không cần chuyển sang AI Tự động: dùng Đọc Vietsub sẽ chính xác hơn và không tốn lượt dịch.
 

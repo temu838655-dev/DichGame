@@ -17,6 +17,20 @@ class AsrGuardTest {
         assertTrue(ok("Where is the key?", lang = "en"))
     }
 
+    @Test fun parentheticalWordsInsideDialogueAreKept() {
+        assertEquals("I will (not) go with you tonight.", AsrGuard.check("I will (not) go with you tonight.", 0.2f).text)
+        assertEquals("Meet me (alone) at the docks.", AsrGuard.check("Meet me (alone) at the docks.", 0.2f).text)
+    }
+
+    @Test fun whisperNoiseTagsAreStillDropped() {
+        for (tag in listOf("[BLANK_AUDIO]", "[ Silence ]", "(upbeat music)", "[MUSIC PLAYING]",
+            "(gunshots firing)", "(speaking in foreign language)", "(door creaks open)", "( Laughing )", "【音楽】"))
+            assertFalse(tag, ok(tag))
+        assertEquals("We have to go.", AsrGuard.check("(sighs heavily) We have to go.", 0.2f).text)
+        assertEquals("Get down!", AsrGuard.check("Get down! [gunfire]", 0.2f).text)
+        assertEquals("Wait for me.", AsrGuard.check("Wait (music playing) for me.", 0.2f).text)
+    }
+
     @Test fun soundTagsAndMusicSymbolsAreDropped() {
         assertFalse(ok("[Music]"))
         assertFalse(ok("(gunfire)"))

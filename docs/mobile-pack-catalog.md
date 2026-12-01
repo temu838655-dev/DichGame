@@ -39,7 +39,7 @@ Mỗi game chỉ có một manifest trong danh mục. Nếu có nhiều bản Vi
 }
 ```
 
-CSV phải có tiêu đề `source,vi,game`. Ứng dụng kiểm tra game, kích thước và SHA-256 trước khi nhập. Phiên bản thấp hơn hoặc cùng phiên bản nhưng hash khác bị từ chối; dữ liệu offline hiện có được giữ nguyên. Bản người chơi tự sửa luôn được ưu tiên hơn bản Cloud.
+CSV phải có tiêu đề `source,vi,game`. Ứng dụng kiểm tra game, kích thước và SHA-256 trước khi lưu. Phiên bản thấp hơn hoặc cùng phiên bản nhưng hash khác bị từ chối; dữ liệu offline hiện có được giữ nguyên. Bản người chơi tự sửa luôn được ưu tiên hơn bản Cloud.
 
 ## Luồng dịch trên console
 

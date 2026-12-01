@@ -7,8 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Nơi ghép gói Việt hoá với cài đặt: gói có sẵn (VietHoa) theo tên game đang chơi, cộng với phần người dùng tự thêm
- * hoặc nhập vào (từ điển riêng, thẻ nhân vật, câu thoại). Phần của người dùng luôn được ưu tiên hơn gói có sẵn.
+ * Bộ nhớ dịch theo hồ sơ và game: gói có sẵn (VietHoa), dữ liệu cộng đồng đã tải và phần người dùng tự thêm
+ * (từ điển riêng, thẻ nhân vật, câu đã sửa). Phần của người dùng luôn được ưu tiên.
  */
 object PackStore {
     /** Tên game đang chơi: phần trước dấu phẩy của ô "Đang chơi game", hoặc tên hồ sơ nếu không phải hồ sơ mặc định. */
@@ -81,8 +81,8 @@ object PackStore {
     private var deletionEpoch = 0L
 
     private fun readCloudHeader(reader: java.io.BufferedReader): CloudInfo {
-        val header = reader.readLine()?.split('\t', limit = 4) ?: error("Kho Cloud trống.")
-        require(header.size in 3..4 && header[0] == "DG-CLOUD-1") { "Kho Cloud không hợp lệ." }
+        val header = reader.readLine()?.split('\t', limit = 4) ?: error("Dữ liệu cộng đồng đã lưu bị trống.")
+        require(header.size in 3..4 && header[0] == "DG-CLOUD-1") { "Dữ liệu cộng đồng đã lưu không hợp lệ." }
         val version = header[1].toInt()
         require(version > 0 && Regex("^[0-9a-f]{64}$").matches(header[2]))
         val source = header.getOrNull(3)?.takeIf { it.isNotBlank() }
@@ -90,11 +90,14 @@ object PackStore {
     }
 
     @Synchronized
-    fun cloudInfo(ctx: Context, profile: String, game: String): CloudInfo? = runCatching {
-        val f = cloudFile(linesFileForGame(ctx, profile, game))
-        if (!f.exists() && !File(f.path + ".bak").exists()) null
-        else AtomicFile(f).openRead().bufferedReader(Charsets.UTF_8).use { readCloudHeader(it) }
-    }.getOrNull()
+    fun cloudInfo(ctx: Context, profile: String, game: String): CloudInfo? =
+        runCatching { readCloudInfo(linesFileForGame(ctx, profile, game)) }.getOrNull()
+
+    private fun readCloudInfo(local: File): CloudInfo? {
+        val f = cloudFile(local)
+        if (!f.exists() && !File(f.path + ".bak").exists()) return null
+        return AtomicFile(f).openRead().bufferedReader(Charsets.UTF_8).use { readCloudHeader(it) }
+    }
 
     @Synchronized
     fun deleteCloud(ctx: Context, profile: String, game: String) {
@@ -145,16 +148,13 @@ object PackStore {
     }
 
     @Synchronized
-    private fun saveCloud(local: File, manifest: RemotePack.Manifest, rows: List<Pair<String, String>>, source: String, epoch: Long, current: () -> Boolean): String {
-        require(current()) { "Đồng bộ đã bị hủy." }
-        require(epoch == deletionEpoch) { "Kho đã được xóa trong lúc tải. Hãy tải lại nếu cần." }
-        val previous = readCloud(local)?.info
-        require(previous?.source == null || previous.source == source) { "Nguồn Cloud khác nguồn đã lưu. Hãy xuất bản sao và xóa riêng kho Cloud trước khi đổi nguồn." }
-        when (RemotePack.versionDecision(previous?.version, previous?.sha256, manifest.version, manifest.sha256)) {
-            RemotePack.Decision.SAME -> if (previous?.source != null) return "Gói Cloud đã ở phiên bản ${manifest.version}; dùng kho offline hiện có."
-            RemotePack.Decision.REJECT -> throw java.io.IOException("Phiên bản Cloud cũ hơn hoặc trùng phiên bản nhưng khác nội dung. Kho offline được giữ nguyên.")
-            RemotePack.Decision.INSTALL -> Unit
-        }
+    private fun saveCloud(target: CloudTarget, source: String, version: Int, sha256: String, rows: List<Pair<String, String>>) {
+        val local = target.file
+        require(target.current()) { "Đồng bộ đã bị hủy." }
+        require(target.epoch == deletionEpoch) { "Dữ liệu vừa được xóa trong lúc tải. Hãy tải lại nếu cần." }
+        val previous = readCloudInfo(local)
+        requireSameSource(previous, source)
+        require(previous == null || version >= previous.version) { "Bản trên máy chủ cũ hơn bản đang lưu. Giữ nguyên bản đang lưu." }
         val unique = RemotePack.mergeOffline(rows, emptyList())
         val total = RemotePack.mergeOffline(unique, readFile(local)).size
         require(total <= PackText.MAX_LINES) { "Kho vượt giới hạn số câu. Không thay đổi dữ liệu." }
@@ -164,16 +164,16 @@ object PackStore {
         val output = atomic.startWrite()
         try {
             val writer = output.bufferedWriter(Charsets.UTF_8)
-            writer.write("DG-CLOUD-1\t${manifest.version}\t${manifest.sha256}\t$source")
+            writer.write("DG-CLOUD-1\t$version\t$sha256\t$source")
             writer.newLine()
-            for ((source, vi) in unique) {
-                writer.write(source.replace('\t', ' ').replace('\r', ' ').replace('\n', ' '))
+            for ((original, vi) in unique) {
+                writer.write(original.replace('\t', ' ').replace('\r', ' ').replace('\n', ' '))
                 writer.write("\t")
                 writer.write(vi.replace('\t', ' ').replace('\r', ' ').replace('\n', ' '))
                 writer.newLine()
             }
             writer.flush()
-            require(current()) { "Đồng bộ đã bị hủy." }
+            require(target.current()) { "Đồng bộ đã bị hủy." }
             atomic.finishWrite(output)
         } catch (e: Exception) {
             atomic.failWrite(output)
@@ -181,8 +181,17 @@ object PackStore {
         }
         cloudDeleted(local).delete()
         mem = null; memKey = ""
-        return "Đã lưu kho Cloud ${manifest.game} v${manifest.version} (${unique.size} câu Cloud, $total câu tổng). Bản dịch cá nhân được ưu tiên."
     }
+
+    /** Số câu cộng đồng đã lưu cho một game. */
+    @Synchronized
+    fun cloudLineCount(ctx: Context, profile: String, game: String): Int =
+        runCatching { readCloud(linesFileForGame(ctx, profile, game))?.lines?.size }.getOrNull() ?: 0
+
+    /** Người dùng đã tự xóa dữ liệu cộng đồng của game này và chưa tải lại. */
+    @Synchronized
+    fun cloudRemovedByUser(ctx: Context, profile: String, game: String): Boolean =
+        cloudDeleted(linesFileForGame(ctx, profile, game)).exists()
 
     fun lineCount(ctx: Context, profile: String): Int = readLines(ctx, profile).size
 
@@ -231,60 +240,26 @@ object PackStore {
         }
     }
 
-    /** Thêm câu thoại vào hồ sơ (trùng câu gốc thì lấy bản mới). Trả về số câu sau khi gộp. */
+    /** Thêm câu người dùng tự sửa (trùng câu gốc thì lấy bản mới). Trả về số câu tra được sau khi gộp. */
     @Synchronized
     fun addLines(ctx: Context, profile: String, add: List<Pair<String, String>>): Int {
+        // Đọc và ghi đúng một tệp đích; đọc lỗi thì không ghi đè.
         val f = linesFile(ctx, profile)
-        addLinesTo(f, add, false)
-        return readAvailable(f).size
-    }
-
-    /**
-     * Nhập bản xuất VERIFIED từ knowledge base như lớp dữ liệu nền:
-     * không ghi đè câu đã có, vì câu đó có thể là bản người chơi tự hiệu chỉnh.
-     */
-    @Synchronized
-    fun addVerifiedLines(ctx: Context, profile: String, add: List<Pair<String, String>>): Int {
-        val f = linesFile(ctx, profile)
-        addLinesTo(f, add, true)
-        return readAvailable(f).size
-    }
-
-    @Synchronized
-    private fun addLinesTo(f: File, add: List<Pair<String, String>>, preserveExisting: Boolean): Int {
-        // Read and write the same captured target; if reading fails do not overwrite it.
-        val existing = readFile(f)
-        val list = TranslationLineMerge.merge(existing, add, preserveExisting)
+        val list = TranslationLineMerge.merge(readFile(f), add, preserveExisting = false)
         if (list.size > PackText.MAX_LINES)
             throw java.io.IOException("Kho vượt giới hạn câu; không thay đổi dữ liệu đang lưu.")
         require(RemotePack.mergeOffline(readCloud(f)?.lines.orEmpty(), list).size <= PackText.MAX_LINES) {
             "Kho vượt giới hạn số câu. Không thay đổi dữ liệu."
         }
-        f.parentFile?.mkdirs()
-        val atomic = AtomicFile(f)
-        val output = atomic.startWrite()
-        try {
-            val writer = output.bufferedWriter(Charsets.UTF_8)
-            for ((original, vi) in list) {
-                writer.write(original); writer.write("\t"); writer.write(vi); writer.newLine()
-            }
-            writer.flush()
-            atomic.finishWrite(output)
-        } catch (e: Exception) {
-            atomic.failWrite(output)
-            throw e
-        }
+        writeManagedLocalLines(f, list)
         mem = null; memKey = ""
-        return list.size
+        return readAvailable(f).size
     }
 
+    /** Xóa các câu lưu trên máy của game đang chọn; dữ liệu cộng đồng đã tải được giữ. */
     @Synchronized
-    fun deleteLines(ctx: Context, profile: String) {
-        deletionEpoch++
-        val f = linesFile(ctx, profile)
-        markCloudDeleted(f)
-        AtomicFile(f).delete()
-        AtomicFile(cloudFile(f)).delete()
+    fun deleteLocalLines(ctx: Context, profile: String) {
+        AtomicFile(linesFile(ctx, profile)).delete()
         mem = null; memKey = ""
     }
 
@@ -312,259 +287,116 @@ object PackStore {
         val key = profile + "\u0000" + name + "\u0000" + builtEnabled + "\u0000" + f.lastModified() + "\u0000" + f.length() + "\u0000" + cf.lastModified() + "\u0000" + cf.length()
         mem?.let { if (key == memKey) return it }
         val built = if (builtEnabled) VietHoa.linesFor(name) else emptyList()
-        val imported = readAvailable(f)
-        return TransMemory(built + imported).also { mem = it; memKey = key }
+        val saved = readAvailable(f)
+        return TransMemory(built + saved).also { mem = it; memKey = key }
     }
 
     /** Số mục có sẵn cho game: (thuật ngữ, nhân vật, câu thoại). */
     fun builtinCounts(name: String, genre: String): Triple<Int, Int, Int> =
         Triple(VietHoa.termsFor(name, genre).size, VietHoa.castFor(name).size, VietHoa.linesFor(name).size)
 
-    // ---- nhập, xuất ----
+    // ---- dữ liệu cộng đồng ----
 
-    /** Nhập một gói (văn bản) vào hồ sơ hiện tại. Phần đã có được giữ nguyên. Trả về câu báo kết quả. */
-    fun importText(ctx: Context, p: Prefs, text: String, fileName: String = ""): String {
-        // CSV riêng này chỉ được xuất từ các mục VERIFIED của knowledge base.
-        // Giữ ưu tiên cho bản đã có trên máy (nhất là bản người chơi tự sửa).
-        val verifiedKnowledgePack = PackText.parseScopedCsv(text)
-        val pack = verifiedKnowledgePack ?: PackText.parseAny(text)
-        if (pack.isEmpty) {
-            // file có cả chữ gốc lẫn bản Việt hoá bên trong (cột en + vi, XLIFF, TMX, .srt hai dòng, Ren'Py...)
-            Bilingual.parse(text, fileName)?.let { return importFound(ctx, p, it) }
-            val vo = Bilingual.viOnlyCount(text, fileName)
-            if (vo > 0) return "File này chỉ có tiếng Việt ($vo câu), không có câu gốc đi kèm nên app không biết câu nào trên màn hình khớp với câu nào. " +
-                "Cần file có cả hai ngôn ngữ, hoặc dùng \"Ghép 2 file\" với file gốc của game (cùng cấu trúc) và file Việt hoá này."
-            val t = LocFormat.parse(text, fileName)
-            if (t != null) return "File này là file chữ một ngôn ngữ của game (${t.size} mục), chưa có cặp \"gốc = Việt hoá\" để nhập. " +
-                "Nếu có cả file gốc và file đã Việt hoá, dùng \"Ghép 2 file\" và chọn lần lượt hai file."
-            return "File không có gì để nhập. Cần các mục [thuật ngữ], [nhân vật] hoặc [câu thoại], hoặc dùng \"Ghép 2 file\" với file gốc và file Việt hoá."
+    private const val MAX_CATALOG_BYTES = 512_000
+    private const val MAX_MANIFEST_BYTES = 64_000
+    private const val MAX_PAGE_BYTES = 4_000_000
+
+    private fun httpsUrl(link: String): URL {
+        val url = URL(link.trim())
+        require(url.protocol == "https" && url.host.isNotBlank() && url.userInfo == null && url.ref == null) {
+            "Chỉ nhận link HTTPS hợp lệ."
         }
-        val currentGame = gameName(p)
-        if (pack.name.isNotBlank() && (currentGame.isBlank() || !GamePackMatch.selected(currentGame, pack.name))) {
-            return "Gói dành cho ${pack.name}, nhưng game đang chọn là ${currentGame.ifBlank { "chưa chọn" }}. Hãy chọn đúng game trong Kho game trước khi nhập."
-        }
-        val before = p.glossary.lines().count { it.contains('=') }
-        p.glossary = VietHoa.merge(p.glossary, pack.terms)
-        val addedTerms = p.glossary.lines().count { it.contains('=') } - before
-        p.cast = Cast.merge(p.cast, pack.cast)
-        val beforeL = lineCount(ctx, p.profile)
-        val j = LocFormat.filter(pack.lines, "file")
-        val total = if (j.pairs.isEmpty()) beforeL else if (verifiedKnowledgePack != null)
-            addVerifiedLines(ctx, p.profile, j.pairs) else addLines(ctx, p.profile, j.pairs)
-        val who = if (pack.name.isNotBlank()) " \"${pack.name}\"" else ""
-        return "Đã nhập gói$who vào hồ sơ ${p.profile}: thêm $addedTerms thuật ngữ, ${pack.cast.size} nhân vật, ${total - beforeL} câu thoại." + skipNote(j)
+        return url
     }
 
-    /** Nhập các cặp (gốc, Việt) đọc được từ một file có sẵn cả hai ngôn ngữ. */
-    private fun importFound(ctx: Context, p: Prefs, f: Bilingual.Found): String {
-        val j = f.join ?: LocFormat.filter(f.pairs, f.how ?: "file")
-        if (j.pairs.isEmpty()) return "Đọc được ${j.total} cặp (${f.how}) nhưng không cặp nào dùng được." + skipNote(j)
-        val before = lineCount(ctx, p.profile)
-        val total = addLines(ctx, p.profile, j.pairs)
-        return "Đã đọc file hai ngôn ngữ (${f.how}): ${j.pairs.size} câu đưa vào hồ sơ ${p.profile} (hồ sơ có $total câu thoại, thêm mới ${total - before})." + skipNote(j) +
-            "\nKhi chơi, câu nào trên màn hình khớp một câu gốc trong file thì hiện đúng bản Việt hoá trong file, không qua bộ dịch."
-    }
+    /** Tải một tệp văn bản nhỏ của kho cộng đồng. Chạy ở luồng nền. */
+    fun fetchText(link: String, limit: Int = MAX_CATALOG_BYTES, current: () -> Boolean = { true }): String =
+        fetchWithRetry(httpsUrl(link), limit) { current() && !Thread.currentThread().isInterrupted }
+            .toString(Charsets.UTF_8)
 
-    /**
-     * Nhập một file người dùng chọn, tự nhận dạng: gói của app, file có cả hai ngôn ngữ, gettext .mo, .zip chứa file Việt hoá.
-     * [file] là bản chép tạm của file đã chọn. File nhị phân (.exe, .pak, .xdelta...) và Office thì nói rõ vì sao không đọc được.
-     */
-    fun importFile(ctx: Context, p: Prefs, name: String, file: File): String {
-        val len = file.length()
-        if (len == 0L) return "File \"$name\" trống."
-        val head = file.inputStream().use { ins -> val b = ByteArray(4096); val n = ins.read(b); if (n <= 0) ByteArray(0) else b.copyOf(n) }
-        Bilingual.officeKind(name)?.let {
-            return "\"$name\" là $it, app không đọc trực tiếp được. Hãy xuất ra file .csv (hai cột: câu gốc, câu Việt) hoặc .json rồi nhập lại."
-        }
-        when (Bilingual.archiveKind(head)) {
-            "zip" -> return importZip(ctx, p, name, file)
-            "rar", "7z" -> return "\"$name\" là file nén .${Bilingual.archiveKind(head)}, app chỉ giải nén được .zip. Hãy giải nén trên máy rồi chọn file chữ bên trong (.json, .csv, .po, .srt...), hoặc nén lại thành .zip."
-        }
-        if (Bilingual.isMo(head)) {
-            if (len > MAX_PLAIN) return tooBig(name)
-            val f = Bilingual.fromMo(file.readBytes())
-                ?: return "File gettext \"$name\" không có cả câu gốc và bản Việt hoá đọc được (hoặc cột gốc không phải chữ hiển thị)."
-            return importFound(ctx, p, f)
-        }
-        Bilingual.binaryKind(name, head)?.let {
-            return "\"$name\" là $it: bản vá loại này sửa thẳng file của game nên app không đọc được chữ bên trong. " +
-                "Hãy cài bản vá vào game như bình thường (app vẫn dịch những chỗ còn lại). Nếu nhóm Việt hoá có kèm file chữ (.json, .csv, .po, .srt, .zip...) thì nhập file đó."
-        }
-        if (len > MAX_PLAIN) return tooBig(name)
-        return importText(ctx, p, PackText.decode(file.readBytes()), name)
-    }
-
-    private const val MAX_PLAIN = 24_000_000L
-
-    private fun tooBig(name: String) = "File \"$name\" quá lớn (tối đa ${MAX_PLAIN / 1_000_000} MB cho file chữ)."
-
-    /** Nhập file .zip: ghép file gốc với file Việt hoá cùng tên trong đó và đọc file có sẵn cả hai ngôn ngữ. */
-    private fun importZip(ctx: Context, p: Prefs, name: String, file: File): String {
-        val z = try { Bilingual.fromZipFile(file) } catch (e: Exception) {
-            return "Không mở được \"$name\" như file .zip: " + (e.message ?: e.javaClass.simpleName)
-        }
-        val sb = StringBuilder()
-        if (z.pairs.isEmpty()) {
-            sb.append("Trong \"$name\" không tìm được cặp câu (gốc, Việt) nào dùng được.")
-        } else {
-            val before = lineCount(ctx, p.profile)
-            val total = addLines(ctx, p.profile, z.pairs)
-            sb.append("Đã đọc \"$name\": ${z.pairs.size} câu đưa vào hồ sơ ${p.profile} (hồ sơ có $total câu thoại, thêm mới ${total - before}).")
-            for ((label, n) in z.sources.take(8)) sb.append("\n• $label: $n câu")
-            if (z.sources.size > 8) sb.append("\n• …và ${z.sources.size - 8} nguồn khác")
-        }
-        val skip = ArrayList<String>()
-        if (z.untranslated > 0) skip.add("${z.untranslated} câu chưa dịch (giống hệt câu gốc)")
-        if (z.withVariables > 0) skip.add("${z.withVariables} câu có biến số mà app không biết điền")
-        if (z.noText > 0) skip.add("${z.noText} dòng không có chữ")
-        if (skip.isNotEmpty()) sb.append("\nBỏ qua: ").append(skip.joinToString("; ")).append('.')
-        if (z.viOnly.isNotEmpty()) sb.append("\nFile chỉ có tiếng Việt, không có file gốc cùng tên để ghép: ").append(z.viOnly.take(6).joinToString(", ")).append(if (z.viOnly.size > 6) "…" else "").append('.')
-        if (z.failed.isNotEmpty()) sb.append("\nKhông ghép được: ").append(z.failed.take(6).joinToString(", ")).append(if (z.failed.size > 6) "…" else "").append('.')
-        if (z.skippedFiles > 0) sb.append("\nBỏ qua ${z.skippedFiles} file không phải file chữ (ảnh, âm thanh, chương trình...) hoặc quá lớn.")
-        if (z.pairs.isNotEmpty()) sb.append("\nKhi chơi, câu nào trên màn hình khớp một câu gốc thì hiện đúng bản Việt hoá trong file, không qua bộ dịch.")
-        return sb.toString()
-    }
-
-    private fun skipNote(j: LocFormat.Join): String {
-        val parts = ArrayList<String>()
-        if (j.untranslated > 0) parts.add("${j.untranslated} câu chưa dịch (giống hệt câu gốc)")
-        if (j.withVariables > 0) parts.add("${j.withVariables} câu có biến số như {tên}, %s mà app không biết điền")
-        if (j.noText > 0) parts.add("${j.noText} dòng không có chữ")
-        return if (parts.isEmpty()) "" else "\nBỏ qua: " + parts.joinToString("; ") + "."
-    }
-
-    /**
-     * Ghép file chữ gốc của game với file đã Việt hoá (cùng khoá hoặc cùng thứ tự dòng) rồi nhập vào hồ sơ hiện tại.
-     * Câu nào trên màn hình khớp một câu gốc trong file thì hiện đúng bản Việt hoá trong file.
-     */
-    fun importJoined(ctx: Context, p: Prefs, origName: String, orig: String, viName: String, vi: String): String {
-        val a = LocFormat.parse(orig, origName)
-            ?: return "Không đọc được file gốc \"$origName\". Cần file chữ: .json, .xml (strings.xml, .resx), .strings, .properties/.ini, .srt hoặc mỗi dòng một câu."
-        val b = LocFormat.parse(vi, viName)
-            ?: return "Không đọc được file Việt hoá \"$viName\". Cần file chữ: .json, .xml (strings.xml, .resx), .strings, .properties/.ini, .srt hoặc mỗi dòng một câu."
-        val j = LocFormat.join(a, b)
-        if (j.how == null) return j.note
-        if (j.pairs.isEmpty()) return "Ghép theo ${j.how} được ${j.total} cặp nhưng không cặp nào dùng được." + skipNote(j)
-        val before = lineCount(ctx, p.profile)
-        val total = addLines(ctx, p.profile, j.pairs)
-        return "Đã ghép theo ${j.how}: ${j.pairs.size} câu đưa vào hồ sơ ${p.profile} (hồ sơ có ${total} câu thoại, thêm mới ${total - before})." + skipNote(j) +
-            (if (j.note.isNotEmpty()) "\n" + j.note else "") +
-            "\nKhi chơi, câu nào trên màn hình khớp một câu gốc trong file thì hiện đúng bản Việt hoá trong file, không qua bộ dịch. Chữ đọc lệch vài ký tự vẫn khớp được."
-    }
-
-    /** Xuất phần của người dùng trong hồ sơ hiện tại thành file gói để chia sẻ. */
-    fun exportText(ctx: Context, p: Prefs): String =
-        PackText.format(gameName(p).ifEmpty { p.profile }, p.glossary, p.cast, readLines(ctx, p.profile))
-
-    @Synchronized
-    fun exportCsv(ctx: Context, p: Prefs): String {
-        val profile = p.profile
-        val game = gameName(p)
-        return PackText.formatScopedCsv(game, combined(linesFileForGame(ctx, profile, game)))
-    }
-
-    /** Tải văn bản từ link (chỉ https, tối đa 4 MB). Link GitHub dạng /blob/ được đổi sang bản thô. Chạy ở luồng nền. */
-    fun fetch(url: String): String {
-        var u = url.trim()
-        val m = Regex("^https?://github\\.com/([^/]+/[^/]+)/blob/(.+)$").find(u)
-        if (m != null) u = "https://raw.githubusercontent.com/${m.groupValues[1]}/${m.groupValues[2]}"
-        var current = URL(u)
-        require(current.protocol == "https" && current.host.isNotBlank() &&
-            current.userInfo == null && current.ref == null) { "Chỉ nhận link HTTPS hợp lệ." }
-        var redirects = 0
-        while (true) {
-            val c = current.openConnection() as HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 10000
-                c.readTimeout = 20000
-                c.setRequestProperty("User-Agent", "DichGame")
-                val code = c.responseCode
-                if (code in 300..399) {
-                    if (redirects >= 3) throw java.io.IOException("Link chuyển hướng quá nhiều lần.")
-                    val location = c.getHeaderField("Location")
-                        ?: throw java.io.IOException("Máy chủ chuyển hướng nhưng thiếu Location.")
-                    current = RemotePack.safeHttpsRedirect(current, location)
-                    redirects++
-                    continue
-                }
-                if (code != 200) throw java.io.IOException("Mã lỗi $code.")
-                val bytes = c.inputStream.use { it.readNBytesCapped(4_000_000) }
-                return String(bytes, Charsets.UTF_8)
-            } finally { c.disconnect() }
-        }
-    }
-
+    /** Link manifest của [game] trong danh mục. Danh mục mặc định chưa tồn tại (404) được coi là chưa có gì. */
     fun catalogSource(link: String, game: String, platform: String? = null): String? {
-        val url = URL(link)
-        require(url.protocol == "https" && url.host.isNotBlank() && url.userInfo == null && url.ref == null)
-        return RemotePack.catalogSource(fetchWithRetry(url, 512_000) { !Thread.currentThread().isInterrupted }
-            .toString(Charsets.UTF_8), game, platform)
+        val raw = if (link == CommunityData.DEFAULT_CATALOG) {
+            CommunityData.published { fetchText(link) } ?: return null
+        } else fetchText(link)
+        return RemotePack.catalogSource(raw, game, platform)
     }
 
-    /** Download a user-authorized direct pack link, including ZIP and MO, with a bounded temporary file. */
-    fun importLink(ctx: Context, p: Prefs, link: String, expectedProfile: String = p.profile, expectedGame: String = gameName(p), autoEpoch: Long? = null, active: () -> Boolean = { true }): String {
-        val profile = expectedProfile
-        val game = expectedGame
+    /** Nơi ghi dữ liệu cộng đồng của một game, chốt lại lúc bắt đầu tải. */
+    class CloudTarget internal constructor(
+        internal val file: File,
+        internal val epoch: Long,
+        val previous: CloudInfo?,
+        val current: () -> Boolean
+    )
+
+    /**
+     * Chuẩn bị ghi cho đúng hồ sơ và game đang chọn. [autoEpoch] chỉ dùng cho lần tải tự động:
+     * người dùng đã xóa dữ liệu của game thì không tự tải lại.
+     */
+    fun cloudTarget(ctx: Context, p: Prefs, profile: String, game: String, autoEpoch: Long? = null,
+                    active: () -> Boolean = { true }): CloudTarget {
+        require(game.isNotBlank()) { "Hãy chọn game trước khi tải dữ liệu." }
         require(p.profile == profile && gameName(p) == game) { "Game hoặc hồ sơ đã thay đổi." }
-        var u = link.trim()
-        val github = Regex("^https://github[.]com/([^/]+/[^/]+)/blob/(.+)$").find(u)
-        if (github != null) u = "https://raw.githubusercontent.com/${github.groupValues[1]}/${github.groupValues[2]}"
-        val url = URL(u)
-        require(url.protocol == "https" && url.userInfo == null) { "Chỉ nhận link HTTPS trực tiếp." }
-        if (url.path.endsWith(".dichgame.json", true)) {
-            require(game.isNotBlank()) { "Hãy chọn đúng game trước khi tải gói Cloud." }
-            val target = linesFileForGame(ctx, profile, game)
-            val source = url.toExternalForm()
-            require(source.length <= 2048 && source.none { it.isISOControl() }) { "Link Cloud không hợp lệ." }
-            val (previous, epoch) = synchronized(this) { readCloud(target)?.info to deletionEpoch }
-            require(previous?.source == null || previous.source == source) { "Nguồn Cloud khác nguồn đã lưu. Hãy sao lưu và xóa riêng kho Cloud trước khi đổi nguồn." }
-            fun current(): Boolean = active() && p.profile == profile && gameName(p) == game && synchronized(this) {
-                epoch == deletionEpoch && (autoEpoch == null || (autoEpoch == epoch && !cloudDeleted(target).exists()))
+        val file = linesFileForGame(ctx, profile, game)
+        val (previous, epoch) = synchronized(this) { readCloudInfo(file) to deletionEpoch }
+        val current = {
+            active() && p.profile == profile && gameName(p) == game && synchronized(this) {
+                epoch == deletionEpoch && (autoEpoch == null || (autoEpoch == epoch && !cloudDeleted(file).exists()))
             }
-            val manifest = RemotePack.parse(fetchWithRetry(url, 64_000, ::current).toString(Charsets.UTF_8), game)
-            when (RemotePack.versionDecision(previous?.version, previous?.sha256, manifest.version, manifest.sha256)) {
-                RemotePack.Decision.SAME -> if (previous?.source != null) return "Kho Cloud đã ở phiên bản ${manifest.version}; không cần tải lại."
-                RemotePack.Decision.REJECT -> throw java.io.IOException("Phiên bản Cloud cũ hơn hoặc trùng phiên bản nhưng khác nội dung.")
-                RemotePack.Decision.INSTALL -> Unit
-            }
-            val data = fetchWithRetry(manifest.url, manifest.bytes, ::current)
-            val pack = RemotePack.verify(manifest, data)
-            if (p.profile != profile || gameName(p) != game) throw java.io.IOException("Game hoặc hồ sơ đã thay đổi. Hãy chọn lại game.")
-            val filtered = LocFormat.filter(pack.lines, "cloud")
-            require(filtered.pairs.isNotEmpty()) { "Không có câu Việt hóa hợp lệ." }
-            return saveCloud(target, manifest, filtered.pairs, source, epoch, ::current)
         }
-        val tmp = File.createTempFile("remote-pack", ".tmp", ctx.cacheDir)
-        try {
-            val c = url.openConnection() as HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 10000
-                c.readTimeout = 20000
-                c.setRequestProperty("User-Agent", "DichGame")
-                if (c.responseCode != 200) throw java.io.IOException("Link không trả về file trực tiếp (HTTP ${c.responseCode}).")
-                if (c.contentType.orEmpty().contains("text/html", true)) throw java.io.IOException("Đây là trang web, không phải file lời thoại.")
-                c.inputStream.use { input ->
-                    tmp.outputStream().use { output ->
-                        val buf = ByteArray(65536)
-                        var total = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > 80_000_000L) throw java.io.IOException("Gói vượt quá 80 MB.")
-                            output.write(buf, 0, n)
-                        }
-                    }
-                }
-            } finally { c.disconnect() }
-            if (p.profile != profile || gameName(p) != game) throw java.io.IOException("Game hoặc hồ sơ đã thay đổi. Hãy chọn lại game.")
-            return importFile(ctx, p, url.path.substringAfterLast('/'), tmp)
-        } finally { tmp.delete() }
+        return CloudTarget(file, epoch, previous, current)
     }
 
-    private class CloudHttpError(val code: Int) : java.io.IOException("Cloud trả HTTP $code.")
+    /** Tải gói có manifest .dichgame.json (kiểm tra đúng game và SHA-256) rồi lưu. Trả về false nếu đã là bản mới nhất. */
+    fun syncManifest(target: CloudTarget, link: String, game: String): Boolean {
+        val url = httpsUrl(link)
+        require(url.path.endsWith(".dichgame.json", true)) { "Link dữ liệu cộng đồng không hợp lệ." }
+        val source = url.toExternalForm()
+        require(source.length <= 2048 && source.none { it.isISOControl() }) { "Link dữ liệu cộng đồng không hợp lệ." }
+        requireSameSource(target.previous, source)
+        val manifest = RemotePack.parse(
+            fetchWithRetry(url, MAX_MANIFEST_BYTES, target.current).toString(Charsets.UTF_8), game)
+        when (RemotePack.versionDecision(target.previous?.version, target.previous?.sha256, manifest.version, manifest.sha256)) {
+            RemotePack.Decision.SAME -> if (target.previous?.source != null) return false
+            RemotePack.Decision.REJECT -> throw java.io.IOException("Bản trên máy chủ cũ hơn hoặc trùng phiên bản nhưng khác nội dung.")
+            RemotePack.Decision.INSTALL -> Unit
+        }
+        val pack = RemotePack.verify(manifest, fetchWithRetry(manifest.url, manifest.bytes, target.current))
+        val filtered = LocFormat.filter(pack.lines, "cloud")
+        require(filtered.pairs.isNotEmpty()) { "Không có câu Việt hóa hợp lệ." }
+        saveCloud(target, source, manifest.version, manifest.sha256, filtered.pairs)
+        return true
+    }
+
+    /** Tải toàn bộ câu đã duyệt của kho GTA VI rồi lưu. Trả về false nếu đã là bản mới nhất, null nếu kho còn trống. */
+    fun syncGta6(target: CloudTarget): Boolean? {
+        requireSameSource(target.previous, CommunityData.GTA6_SOURCE)
+        val manifest = CommunityData.published {
+            fetchText(CommunityData.GTA6_BASE + "/manifest", MAX_MANIFEST_BYTES, target.current)
+        } ?: return null
+        val info = CommunityData.gta6Info(manifest)
+        if (info.verified == 0) return null
+        val signature = CommunityData.gta6Signature(info)
+        if (signature != null && target.previous?.sha256 == signature) return false
+        val rows = CommunityData.gta6All(PackText.MAX_LINES) { after ->
+            fetchText("${CommunityData.GTA6_SOURCE}?after=$after&limit=${CommunityData.PAGE_SIZE}",
+                MAX_PAGE_BYTES, target.current)
+        }
+        val filtered = LocFormat.filter(rows, "cloud").pairs
+        if (filtered.isEmpty()) return null
+        val hash = signature ?: CommunityData.fingerprint(filtered)
+        if (target.previous?.sha256 == hash) return false
+        saveCloud(target, CommunityData.GTA6_SOURCE,
+            CommunityData.nextVersion(target.previous?.version, System.currentTimeMillis()), hash, filtered)
+        return true
+    }
+
+    private fun requireSameSource(previous: CloudInfo?, source: String) {
+        require(previous?.source == null || previous.source == source) {
+            "Dữ liệu đang lưu lấy từ nguồn khác. Giữ lâu game trong Kho game, xóa dữ liệu đã lưu rồi tải lại để đổi nguồn."
+        }
+    }
 
     private fun fetchWithRetry(url: URL, limit: Int, current: () -> Boolean): ByteArray {
         for (attempt in 0..2) {
@@ -579,7 +411,7 @@ object PackStore {
                 Thread.sleep(500L shl attempt)
             }
         }
-        throw java.io.IOException("Không tải được kho Cloud.")
+        throw java.io.IOException("Không tải được dữ liệu cộng đồng.")
     }
 
     private fun fetchBounded(url: URL, limit: Int, current: () -> Boolean): ByteArray {
@@ -593,7 +425,7 @@ object PackStore {
             if (c.responseCode != 200) throw CloudHttpError(c.responseCode)
             if (c.contentLengthLong > limit) throw java.io.IOException("File lớn hơn kích thước cho phép.")
             val data = c.inputStream.use { it.readNBytesCapped(limit, current) }
-            if (c.contentLengthLong >= 0 && c.contentLengthLong != data.size.toLong()) throw java.io.EOFException("Tải Cloud bị gián đoạn.")
+            if (c.contentLengthLong >= 0 && c.contentLengthLong != data.size.toLong()) throw java.io.EOFException("Việc tải dữ liệu bị gián đoạn.")
             return data
         } finally { c.disconnect() }
     }

@@ -7,7 +7,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Toast
 
 /**
- * Sửa bản dịch sai: liệt kê các câu vừa dịch (chỉ nằm trong bộ nhớ), người dùng sửa lại rồi lưu vào gói Việt hoá của game đang chọn.
+ * Sửa bản dịch sai: liệt kê các câu vừa dịch (chỉ nằm trong bộ nhớ), người dùng sửa lại rồi lưu vào bộ nhớ dịch của game đang chọn.
  * Lần sau gặp đúng câu gốc đó, app dùng bản đã sửa (đứng trước dịch AI và dịch trên máy).
  */
 class CorrectActivity : Activity() {

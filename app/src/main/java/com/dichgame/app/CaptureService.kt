@@ -116,6 +116,8 @@ class CaptureService : Service() {
     private var activeGameContext = ""
     private var langTrack: LangSwitchTracker? = null
     private var pendingLang: String? = null
+    /** Chỉ lần nạp ngôn ngữ mới nhất của game hiện tại mới được thay bộ dịch. */
+    private val langSwitchEpoch = TranslationCallbackEpoch()
     private val retired = ArrayList<TextTranslator>()
     private val rate = SubtitlePacer.SpeechRate()
     private val stats = SessionStats.live
@@ -173,6 +175,8 @@ class CaptureService : Service() {
         val context = gameContext(p)
         if (context == activeGameContext) return false
         activeGameContext = context
+        langSwitchEpoch.invalidate()
+        pendingLang = null
         speakers = SpeakerBook(PackStore.cast(p).map { it.name } + p.detectedSpeakers())
         translationEpoch.invalidate()
         translating = false
@@ -393,6 +397,7 @@ class CaptureService : Service() {
             "mic-fallback" -> { stats.inc("nguon_mic"); "Game chặn thu âm thanh trong, đang nghe qua micro: chất lượng kém hơn và có thể thu cả giọng bạn." }
             "none:permission" -> { stats.inc("nguon_khong"); "Chưa cấp quyền ghi âm nên chưa nghe được âm thanh game. Vẫn dịch bằng chữ trên màn hình." }
             "none:system" -> { stats.inc("nguon_khong"); "Máy hoặc game không cho thu âm thanh trong và micro đang tắt (Cài đặt › Nhận dạng lời thoại). Vẫn dịch bằng chữ trên màn hình." }
+            "none:lost" -> { stats.inc("nguon_khong"); "Nguồn âm thanh vừa bị ngắt. Vẫn dịch bằng chữ trên màn hình. Tắt rồi bật lại dịch để nghe tiếp." }
             else -> { stats.inc("nguon_khong"); "Không mở được micro. Vẫn dịch bằng chữ trên màn hình." }
         }
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
@@ -584,7 +589,7 @@ class CaptureService : Service() {
         val now = System.currentTimeMillis()
         if (now - frameErrAt > 8000) {
             frameErrAt = now
-            show("Không lấy được khung hình để đọc chữ. Đang tự thử lại…")
+            show("Không lấy được khung hình để đọc chữ. Đang tự thử lại…", readAloud = false)
         }
     }
 
@@ -673,6 +678,8 @@ class CaptureService : Service() {
                 SubtitleFusion.Kind.HOLD -> {}
                 SubtitleFusion.Kind.SHOW -> fresh.add(Line(o.speaker, o.text, nameLike, o.src))
                 SubtitleFusion.Kind.REPLACE -> {
+                    // đưa các câu đứng trước vào hàng chờ trước, kẻo bản sửa chen lên trên
+                    if (fresh.isNotEmpty()) { enqueue(fresh.toList(), speechMs, seenAt, false); fresh.clear() }
                     if (o.src == Src.MIXED) stats.inc("ghep")
                     enqueue(listOf(Line(o.speaker, o.text, nameLike, o.src)), speechMs, seenAt, true)
                 }
@@ -682,17 +689,20 @@ class CaptureService : Service() {
 
     private fun enqueue(lines: List<Line>, speechMs: Long, seenAt: Long, replace: Boolean) {
         if (lines.isEmpty()) return
-        var rep = replace
-        if (replace) {
-            // bản cũ của câu này còn đang chờ dịch thì thay ngay trong hàng chờ, khỏi hiện cả hai
-            val removed = jobs.removeAll { j -> j.lines.any { a -> lines.any { b -> fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE } } }
-            if (removed) rep = false
-        }
         // nhân vật đã nói trong ASR thì biết thời gian nói thật; câu chỉ có chữ thì ước lượng theo tốc độ nói đã nghe được
         var ms = speechMs
         if (ms == 0L && rate.cps > 0f) ms = (lines.sumOf { l -> l.text.count { c -> !c.isWhitespace() } } * 1000f / rate.cps).toLong()
+        if (replace) {
+            // bản cũ còn đang chờ dịch thì thay đúng chỗ của nó: vừa không hiện cả hai, vừa không đảo thứ tự lời thoại
+            val replaced = jobs.replaceRelatedPreservingPosition(Job(lines, lines[0].src, ms, false, seenAt)) { j ->
+                j.lines.any { a -> lines.any { b ->
+                    subtitleSpeakersMayMatch(a.speaker, b.speaker) && fusion.relation(a.text, b.text) != SubtitleFusion.Rel.NONE
+                } }
+            }
+            if (replaced) { pump(); return }
+        }
         while (jobs.size >= maxJobs) { jobs.removeFirst(); stats.inc("hang_day") }
-        jobs.addLast(Job(lines, lines[0].src, ms, rep, seenAt))
+        jobs.addLast(Job(lines, lines[0].src, ms, replace, seenAt))
         pump()
     }
 
@@ -714,7 +724,7 @@ class CaptureService : Service() {
         translating = true
         translatingSince = now
         val token = translationEpoch.begin()
-        translateLines(w) { cards ->
+        translateLines(w, token) { cards ->
             if (!translationEpoch.isCurrent(token) || !running) return@translateLines
             translating = false
             deliver(w, cards)
@@ -722,10 +732,12 @@ class CaptureService : Service() {
         }
     }
 
-    private fun translateLines(w: Job, done: (List<Card>) -> Unit) {
+    private fun translateLines(w: Job, token: Long, done: (List<Card>) -> Unit) {
         val t = tt
         val out = ArrayList<Card>()
         fun next(i: Int) {
+            // việc đã bị hủy (đổi game, quá hạn) thì không gọi dịch cho các dòng còn lại
+            if (!running || !translationEpoch.isCurrent(token)) return
             if (i >= w.lines.size) { done(out); return }
             val line = w.lines[i]
             if (t == null) {
@@ -837,13 +849,19 @@ class CaptureService : Service() {
             LangDetect.scriptOfLang(newLang) == 'L' && LangDetect.scriptOfLang(lang) == 'L'
         if (!ok) { langTrack?.current = lang; return }
         pendingLang = newLang
+        val token = langSwitchEpoch.begin()
         val t2 = TextTranslator(this, Prefs(this), newLang)
         t2.prepare { done ->
+            // đã đổi game hoặc đã yêu cầu ngôn ngữ mới hơn trong lúc tải: bỏ bộ dịch này
+            if (!running || !langSwitchEpoch.isCurrent(token)) {
+                runCatching { t2.close() }
+                return@prepare
+            }
             pendingLang = null
-            if (!running || !done) {
+            if (!done) {
                 runCatching { t2.close() }
                 langTrack?.current = lang
-                if (running) stats.inc("doi_ngon_ngu_loi")
+                stats.inc("doi_ngon_ngu_loi")
                 return@prepare
             }
             // bộ cũ có thể còn đang dịch dở một câu: đóng muộn để câu đó vẫn ra kết quả
@@ -892,7 +910,7 @@ class CaptureService : Service() {
             val detected = autoGameDetector.observe(lines.map { it.text }, PackStore.gameName(prefs))
             if (detected != null && AutoGameSwitch.apply(prefs, detected)) {
                 syncGameContext()
-                show("✦ AI Tự động đã nhận diện: $detected")
+                show("✦ AI Tự động đã nhận diện: $detected", readAloud = false)
                 finishBusy()
                 return
             }
@@ -981,7 +999,7 @@ class CaptureService : Service() {
         finishBusy()
         lastSig = null; lastFine = null
         overlay?.let { if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE }
-        if (m.isNotEmpty() && System.currentTimeMillis() - lastErrAt > 8000) { lastErrAt = System.currentTimeMillis(); show(m) }
+        if (m.isNotEmpty() && System.currentTimeMillis() - lastErrAt > 8000) { lastErrAt = System.currentTimeMillis(); show(m, readAloud = false) }
     }
 
     /** Vùng dịch: khung cam, thả tay là dịch ngay vùng đó (nhiệm vụ, thư, mô tả vật phẩm). Bấm lần nữa để đóng. */
@@ -1106,7 +1124,7 @@ class CaptureService : Service() {
         reader.read(crop, { m -> if (validScan(scope)) ocrFail(m) else finishBusy() }) { r ->
             if (!validScan(scope)) { finishBusy(); return@read }
             val text = r.joinToString("\n") { it.text }.replace("\n", sep).trim()
-            if (text.length < minLen) { show("Không thấy chữ trong khung."); finishBusy(); return@read }
+            if (text.length < minLen) { show("Không thấy chữ trong khung.", readAloud = false); finishBusy(); return@read }
             translateText(text) { vi ->
                 if (!validScan(scope)) { finishBusy(); return@translateText }
                 // Confidence is shown as a visual warning; a non-empty translation must still be narrated.

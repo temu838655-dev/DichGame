@@ -15,6 +15,11 @@ import android.view.View
 class ToolIcon(c: Context, var kind: Kind, var color: Int, private val knock: Int = 0) : View(c) {
     enum class Kind { TRANSLATE, SCAN, CC, CROP, TEXT_SIZE, SPEAKER_ON, SPEAKER_OFF, PAUSE, PLAY, SEARCH, GEAR, SUBS, DIAL, ZOOM, ROTATE, HELP, CLOSE, GAMEPAD, HOME, CHEVRON, NEXT, BACK, UI_TEXT, BOLT, BELL, WARN, DOC, GRID }
 
+    private companion object {
+        /** Bốn đỉnh của một răng: góc lệch so với giữa răng và bán kính theo cỡ biểu tượng. */
+        val GEAR_TOOTH = listOf(-17.0 to 0.36f, -11.0 to 0.48f, 11.0 to 0.48f, 17.0 to 0.36f)
+    }
+
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val r = RectF()
@@ -223,14 +228,23 @@ class ToolIcon(c: Context, var kind: Kind, var color: Int, private val knock: In
                 cv.drawPath(path, p)
             }
             Kind.GEAR -> {
-                cv.drawCircle(s * 0.5f, s * 0.5f, s * 0.17f, p)
-                for (i in 0 until 8) {
-                    cv.save()
-                    cv.rotate(i * 45f, s * 0.5f, s * 0.5f)
-                    cv.drawLine(s * 0.5f, s * 0.04f, s * 0.5f, s * 0.20f, p)
-                    cv.restore()
+                // bánh răng đặc 8 răng, lỗ tròn ở giữa
+                p.style = Paint.Style.FILL
+                path.reset()
+                path.fillType = Path.FillType.EVEN_ODD
+                for (tooth in 0 until 8) {
+                    GEAR_TOOTH.forEachIndexed { i, (angle, radius) ->
+                        val a = Math.toRadians(tooth * 45.0 + angle)
+                        val x = s * (0.5f + radius * kotlin.math.cos(a).toFloat())
+                        val y = s * (0.5f + radius * kotlin.math.sin(a).toFloat())
+                        if (tooth == 0 && i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
                 }
-                cv.drawCircle(s * 0.5f, s * 0.5f, s * 0.31f, p)
+                path.close()
+                path.addCircle(s * 0.5f, s * 0.5f, s * 0.16f, Path.Direction.CW)
+                cv.drawPath(path, p)
+                path.fillType = Path.FillType.WINDING
+                p.style = Paint.Style.STROKE
             }
             Kind.BELL -> {
                 // chuông thông báo

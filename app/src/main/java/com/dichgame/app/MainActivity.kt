@@ -113,7 +113,7 @@ class MainActivity : Activity() {
             }, 4, 8)
             val more = Ui.hbox(this@MainActivity)
             more.addView(chip("🕹", "Kho game") { open(KhoGameActivity::class.java) }, Ui.lp(0, MATCH_PARENT, 1f))
-            more.addView(chip("📦", "Gói Việt hoá") { open(PackActivity::class.java) }, tileLp(8))
+            more.addView(chip("📦", "Bộ nhớ dịch") { open(PackActivity::class.java) }, tileLp(8))
             more.addView(chip("💡", "Hướng dẫn") { open(GuideActivity::class.java) }, tileLp(8))
             more.addView(chip("👑", "Tính năng") { open(FeaturesActivity::class.java) }, tileLp(8))
             put(more, 0, 12)
@@ -183,7 +183,7 @@ class MainActivity : Activity() {
     /** Trạng thái gói Việt hoá của game đang chọn, hiện dưới tên game. */
     private fun vietHoaLabel(): String {
         val n = PackStore.gameName(p)
-        if (n.isEmpty()) return "Chọn game để dùng gói Việt hoá"
+        if (n.isEmpty()) return "Chọn game để có bộ nhớ dịch riêng"
         if (!p.packOn) return "Việt hoá: đang tắt"
         val g = Catalog.genreOf(n).ifEmpty { p.game.substringAfter(',', "").trim() }
         val c = PackStore.builtinCounts(n, g)

@@ -44,6 +44,7 @@ object Updater {
     private lateinit var app: Context
     private var buildNo = 0
     private var asset = "DichGame.apk"
+    private var requireArm64 = true
     private var lastCheck = 0L
     @Volatile private var cancelled = false
     @Volatile private var working = false
@@ -56,10 +57,12 @@ object Updater {
     /** Số bản dựng đã tự hiện hộp thoại "Có bản mới" trong lần chạy này, để không hỏi lặp lại. */
     @Volatile var prompted = 0
 
-    fun init(ctx: Context, buildNo: Int, asset: String) {
+    /** [requireArm64] = false cho app không có mã native (app TV), để TV 32-bit vẫn cập nhật được. */
+    fun init(ctx: Context, buildNo: Int, asset: String, requireArm64: Boolean = true) {
         app = ctx.applicationContext
         this.buildNo = buildNo
         this.asset = asset
+        this.requireArm64 = requireArm64
         cleanup()
     }
 
@@ -92,7 +95,7 @@ object Updater {
     }
 
     val installedBuild: Int get() = buildNo
-    val isArm64: Boolean get() = Update.testApi != null || Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+    val isArm64: Boolean get() = Update.testApi != null || !requireArm64 || Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
 
     // ---------------- Kiểm tra ----------------
 
@@ -310,6 +313,7 @@ object Updater {
             set(S.Failed(info, "File tải về không mới hơn bản đang cài (mã ${av.second} so với $curCode)."))
             return
         }
+        var abandon: (() -> Unit)? = null
         try {
             val pi = app.packageManager.packageInstaller
             val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -317,6 +321,7 @@ object Updater {
             p.setSize(f.length())
             if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             val id = pi.createSession(p)
+            abandon = { pi.abandonSession(id) }
             pi.openSession(id).use { s ->
                 f.inputStream().use { inp ->
                     s.openWrite("update.apk", 0, f.length()).use { out ->
@@ -328,9 +333,12 @@ object Updater {
                 val pend = PendingIntent.getBroadcast(app, id, i, PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
                 set(S.Installing(info))
                 s.commit(pend.intentSender)
+                abandon = null
             }
             Log.i(TAG, "da-giao-cho-trinh-cai-dat session=$id")
         } catch (e: Exception) {
+            // Phiên chưa giao cho Android thì hủy, nếu không file APK ghi dở vẫn chiếm bộ nhớ máy.
+            abandon?.let { runCatching(it) }
             Log.w(TAG, "cai loi: $e")
             set(S.Failed(info, "Không bắt đầu cài được (${e.message ?: e.javaClass.simpleName})."))
         }
