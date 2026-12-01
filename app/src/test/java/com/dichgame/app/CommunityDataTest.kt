@@ -126,4 +126,16 @@ class CommunityDataTest {
         assertEquals(a, CommunityData.fingerprint(listOf("a b" to "c")))
         assertNotEquals(a, CommunityData.fingerprint(listOf("a b" to "d")))
     }
+
+    @Test fun builtInSourceAnswering404MeansNothingPublished() {
+        assertNull(CommunityData.published { throw CloudHttpError(404) })
+        assertEquals("ok", CommunityData.published { "ok" })
+    }
+
+    @Test fun otherFailuresOfBuiltInSourceAreStillReported() {
+        listOf(CloudHttpError(500), CloudHttpError(403), IOException("offline")).forEach { error ->
+            val result = runCatching { CommunityData.published { throw error } }
+            assertEquals(error, result.exceptionOrNull())
+        }
+    }
 }

@@ -54,6 +54,7 @@ class KhoGameActivity : Activity() {
     private var communityKeys: Set<String> = emptySet()
     private var savedKeys: Set<String> = emptySet()
     private var resumedOnce = false
+    private var chosen: Dialog? = null
 
     private val consolePlatforms = listOf(Plat.PS5, Plat.PS4, Plat.XBOX)
 
@@ -75,6 +76,12 @@ class KhoGameActivity : Activity() {
 
     private fun find(part: String): String? =
         Catalog.GAMES.firstOrNull { it.first.contains(part, ignoreCase = true) }?.first
+
+    override fun onDestroy() {
+        chosen?.dismiss()
+        chosen = null
+        super.onDestroy()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(STATE_TAB, tab)
@@ -495,7 +502,9 @@ class KhoGameActivity : Activity() {
 
     /** Hộp "Đã chọn game": hiện thật trạng thái tải dữ liệu cộng đồng vào bộ nhớ dịch của game. */
     private fun chosenDialog(name: String, reload: Boolean) {
+        chosen?.dismiss()
         val dialog = Dialog(this)
+        chosen = dialog
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val box = Ui.vbox(this)
         box.background = rounded(DIALOG, 30, DIALOG_LINE)

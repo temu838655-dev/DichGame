@@ -72,16 +72,15 @@ object CommunitySync {
             ask { CommunityData.catalogGames(PackStore.fetchText(configured)) }
         } else {
             ask {
-                try {
-                    CommunityData.catalogGames(PackStore.fetchText(CommunityData.DEFAULT_CATALOG))
-                } catch (e: PackStore.CloudHttpError) {
-                    if (e.code == 404) emptyList() else throw e
-                }
+                CommunityData.published { PackStore.fetchText(CommunityData.DEFAULT_CATALOG) }
+                    ?.let { CommunityData.catalogGames(it) }.orEmpty()
             }
             ask {
-                val info = CommunityData.gta6Info(
-                    PackStore.fetchText(CommunityData.GTA6_BASE + "/manifest", MAX_MANIFEST_BYTES))
-                if (info.verified > 0) listOf(CommunityData.GTA6_GAME) else emptyList()
+                val manifest = CommunityData.published {
+                    PackStore.fetchText(CommunityData.GTA6_BASE + "/manifest", MAX_MANIFEST_BYTES)
+                }
+                if (manifest != null && CommunityData.gta6Info(manifest).verified > 0) listOf(CommunityData.GTA6_GAME)
+                else emptyList()
             }
         }
         failure?.let {

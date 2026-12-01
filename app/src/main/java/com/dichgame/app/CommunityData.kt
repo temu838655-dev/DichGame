@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 
+internal class CloudHttpError(val code: Int) : java.io.IOException("Máy chủ trả HTTP $code.")
+
 /** Quy tắc thuần Kotlin cho dữ liệu dịch cộng đồng: chọn nguồn và đọc phản hồi, không mạng, không Android. */
 internal object CommunityData {
     const val DEFAULT_CATALOG =
@@ -14,6 +16,14 @@ internal object CommunityData {
     const val PAGE_SIZE = 500
     private const val MAX_CATALOG_GAMES = 2_000
     private const val SPARE_PAGES = 20
+
+    /** Nguồn có sẵn của app mà trả 404 nghĩa là chưa công bố gì, trả về null. Lỗi khác vẫn ném ra. */
+    fun published(load: () -> String): String? =
+        try {
+            load()
+        } catch (e: CloudHttpError) {
+            if (e.code == 404) null else throw e
+        }
 
     sealed class Plan {
         data class Pack(val manifestUrl: String) : Plan()

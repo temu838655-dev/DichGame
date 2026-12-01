@@ -316,12 +316,9 @@ object PackStore {
 
     /** Link manifest của [game] trong danh mục. Danh mục mặc định chưa tồn tại (404) được coi là chưa có gì. */
     fun catalogSource(link: String, game: String, platform: String? = null): String? {
-        val raw = try {
-            fetchText(link)
-        } catch (e: CloudHttpError) {
-            if (e.code == 404 && link == CommunityData.DEFAULT_CATALOG) return null
-            throw e
-        }
+        val raw = if (link == CommunityData.DEFAULT_CATALOG) {
+            CommunityData.published { fetchText(link) } ?: return null
+        } else fetchText(link)
         return RemotePack.catalogSource(raw, game, platform)
     }
 
@@ -375,8 +372,10 @@ object PackStore {
     /** Tải toàn bộ câu đã duyệt của kho GTA VI rồi lưu. Trả về false nếu đã là bản mới nhất, null nếu kho còn trống. */
     fun syncGta6(target: CloudTarget): Boolean? {
         requireSameSource(target.previous, CommunityData.GTA6_SOURCE)
-        val info = CommunityData.gta6Info(
-            fetchText(CommunityData.GTA6_BASE + "/manifest", MAX_MANIFEST_BYTES, target.current))
+        val manifest = CommunityData.published {
+            fetchText(CommunityData.GTA6_BASE + "/manifest", MAX_MANIFEST_BYTES, target.current)
+        } ?: return null
+        val info = CommunityData.gta6Info(manifest)
         if (info.verified == 0) return null
         val signature = CommunityData.gta6Signature(info)
         if (signature != null && target.previous?.sha256 == signature) return false
@@ -398,8 +397,6 @@ object PackStore {
             "Dữ liệu đang lưu lấy từ nguồn khác. Giữ lâu game trong Kho game, xóa dữ liệu đã lưu rồi tải lại để đổi nguồn."
         }
     }
-
-    internal class CloudHttpError(val code: Int) : java.io.IOException("Máy chủ trả HTTP $code.")
 
     private fun fetchWithRetry(url: URL, limit: Int, current: () -> Boolean): ByteArray {
         for (attempt in 0..2) {
