@@ -963,7 +963,7 @@ class WebTranslateActivity : Activity() {
     private fun isBlank(th: IntArray): Boolean {
         var lo = 255; var hi = 0
         for (v in th) { if (v < lo) lo = v; if (v > hi) hi = v }
-        return hi - lo < 10
+        return hi - lo < 4
     }
 
     private fun resetScanDiag() { gotText = false; emptyScans = 0; blankScans = 0; failScans = 0; copyFails = 0 }
