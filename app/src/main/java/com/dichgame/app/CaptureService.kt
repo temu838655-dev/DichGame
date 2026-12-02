@@ -243,6 +243,7 @@ class CaptureService : Service() {
     /** Bắt đầu thất bại: ghi lại, báo cho người dùng và dừng gọn thay vì để app đóng đột ngột. */
     private fun failStart(msg: String): Int {
         CrashLog.mark("capture:loi $msg")
+        ErrorLog.add(ErrorLog.AREA_SYSTEM, msg)
         try { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {}
         stopSelf()
         return START_NOT_STICKY
@@ -283,7 +284,7 @@ class CaptureService : Service() {
         addOverlay()
         if (speak) {
             val sp = Speaker(this, Prefs(this))
-            sp.onAiError = { m -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() }
+            sp.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) }
             speaker = sp
         }
 
@@ -360,7 +361,7 @@ class CaptureService : Service() {
     private fun startPhoneAudio(micFgs: Boolean) {
         val dir = java.io.File(filesDir, "whisper-tiny")
         if (!WhisperTinyModelInstaller(dir).isInstalled()) {
-            android.widget.Toast.makeText(this, "Chưa tải mô hình nhận dạng giọng nói (Cài đặt › Nhận dạng lời thoại bằng âm thanh). Đang dịch chỉ bằng chữ trên màn hình.", android.widget.Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_LISTEN, "Chưa tải mô hình nhận dạng giọng nói (Cài đặt › Nhận dạng lời thoại bằng âm thanh). Đang dịch chỉ bằng chữ trên màn hình.")
             stats.inc("nguon_khong")
             return
         }
@@ -372,7 +373,7 @@ class CaptureService : Service() {
                 modelDirectory = dir,
                 language = lang,
                 onTranscript = { t -> handler.post { acceptAudioTranscript(t, 0L, 1f) } },
-                onError = { m -> handler.post { android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() } },
+                onError = { m -> ErrorLog.add(ErrorLog.AREA_LISTEN, m) },
                 onTranscriptMeta = { t, ms, rms -> handler.post { acceptAudioTranscript(t, ms, rms) } },
             )
             audioWorker = w
@@ -383,7 +384,7 @@ class CaptureService : Service() {
             phoneAudio = cap
             cap.start()
         } catch (e: Throwable) {
-            android.widget.Toast.makeText(this, "Không bật được nghe âm thanh game: ${e.message ?: e.javaClass.simpleName}. Vẫn dịch bằng chữ trên màn hình.", android.widget.Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_LISTEN, "Không bật được nghe âm thanh game: ${e.message ?: e.javaClass.simpleName}. Vẫn dịch bằng chữ trên màn hình.")
             stats.inc("nguon_khong")
         }
     }
@@ -400,7 +401,8 @@ class CaptureService : Service() {
             "none:lost" -> { stats.inc("nguon_khong"); "Nguồn âm thanh vừa bị ngắt. Vẫn dịch bằng chữ trên màn hình. Tắt rồi bật lại dịch để nghe tiếp." }
             else -> { stats.inc("nguon_khong"); "Không mở được micro. Vẫn dịch bằng chữ trên màn hình." }
         }
-        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+        if (mode == "system") android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+        else ErrorLog.add(ErrorLog.AREA_LISTEN, msg)
     }
 
     private fun addOverlay() {
@@ -741,12 +743,11 @@ class CaptureService : Service() {
             if (i >= w.lines.size) { done(out); return }
             val line = w.lines[i]
             if (t == null) {
-                out.add(Card(line.speaker, line.text, TextTranslator.Tr(line.text, null, true, "may"), true))
                 next(i + 1)
             } else {
                 t.translateFull(line.text, line.speaker) { tr ->
                     // một cái tên đứng riêng được giữ nguyên là bình thường, không đánh dấu "chưa chắc"
-                    out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                    if (tr.usable) out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
                     next(i + 1)
                 }
             }
@@ -871,7 +872,6 @@ class CaptureService : Service() {
             srcName = Prefs.srcNameOf(newLang)
             langTrack?.current = newLang
             stats.inc("doi_ngon_ngu")
-            android.widget.Toast.makeText(this, "Chữ trong game đã đổi sang $srcName: đã chuyển bộ dịch.", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1127,6 +1127,7 @@ class CaptureService : Service() {
             if (text.length < minLen) { show("Không thấy chữ trong khung.", readAloud = false); finishBusy(); return@read }
             translateText(text) { vi ->
                 if (!validScan(scope)) { finishBusy(); return@translateText }
+                if (!vi.usable) { hideRegionFrame(); finishBusy(); return@translateText }
                 // Confidence is shown as a visual warning; a non-empty translation must still be narrated.
                 val canNarrate = TranslationSpeechPolicy.isSpeakable(
                     TranslationSpeechPolicy.Candidate(vi.text, vi.uncertain)
@@ -1143,7 +1144,7 @@ class CaptureService : Service() {
     /** Dịch bằng AI nếu đã bật (CloudAPI / Gemini, có nhớ vài câu trước), lỗi thì quay về dịch trên máy. */
     private fun translateText(text: String, done: (TextTranslator.Tr) -> Unit) {
         val t = tt
-        if (t == null) done(TextTranslator.Tr(text, null, true, "may")) else t.translateFull(text, null, done)
+        if (t == null) done(TextTranslator.Tr(text, null, true, "may", failed = true)) else t.translateFull(text, null, done)
     }
 
     private fun tvSpeakOn(): Boolean {
@@ -1169,7 +1170,7 @@ class CaptureService : Service() {
                 sendTv("sub", text, true, force = true)
                 if (!tvVoiceWarned) {
                     tvVoiceWarned = true
-                    handler.post { android.widget.Toast.makeText(this, "Không gửi được tiếng sang TV ($err). TV đọc bằng giọng của TV; nếu TV chưa cập nhật hãy cài bản TV mới.", android.widget.Toast.LENGTH_LONG).show() }
+                    ErrorLog.add(ErrorLog.AREA_AUDIO, "Không gửi được tiếng sang TV ($err). TV đọc bằng giọng của TV; nếu TV chưa cập nhật hãy cài bản TV mới.")
                 }
             }
         }
@@ -1234,11 +1235,6 @@ class CaptureService : Service() {
             val b = sb.length
             sb.append(c.tr.text)
             sb.setSpan(ForegroundColorSpan(fg), b, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (c.unsure) {
-                val u = sb.length
-                sb.append(" (?)")
-                sb.setSpan(ForegroundColorSpan(0xFFFFB74D.toInt()), u, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
             sb.append("\n")
             sb.setSpan(RelativeSizeSpan(1.15f), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }

@@ -1162,7 +1162,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         val s = session
         if (s == null) {
             if (demo) android.util.Log.i("DG_PLAY", "ps-tap session=false")
-            Toast.makeText(this, "Chưa kết nối với máy chơi game nên chưa bấm được nút PS.", Toast.LENGTH_SHORT).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Chưa kết nối với máy chơi game nên chưa bấm được nút PS.")
             return
         }
         try { s.setControllerState(padState or phys or ControllerState(buttons = ControllerState.BUTTON_PS)) } catch (_: Throwable) {}
@@ -1364,9 +1364,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
                     onTranscriptMeta = { text, ms, rms -> ui.post { if (g == gen && session === s) routeAudio(text, ms, rms) } },
                     onError = { message ->
                         ui.post {
-                            if (!isFinishing && !isDestroyed) {
-                                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                            }
+                            ErrorLog.add(ErrorLog.AREA_LISTEN, message)
                         }
                     },
                 )
@@ -1749,7 +1747,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             CrashLog.mark("choi:dich-loi " + e.javaClass.simpleName)
             syncTools()
-            Toast.makeText(this, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1766,7 +1764,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             CrashLog.mark("choi:dich-loi " + e.javaClass.simpleName)
             syncTools()
-            Toast.makeText(this, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1801,7 +1799,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             CrashLog.mark("choi:dich-gd-loi " + e.javaClass.simpleName)
             syncTools()
-            Toast.makeText(this, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1815,7 +1813,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             CrashLog.mark("choi:dich-gd-loi " + e.javaClass.simpleName)
             syncTools()
-            Toast.makeText(this, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1844,7 +1842,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             CrashLog.mark("choi:dich-het-loi " + e.javaClass.simpleName)
             syncTools()
-            Toast.makeText(this, "Không bật được Dịch hết chữ: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được Dịch hết chữ: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1912,7 +1910,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         var tester: Speaker? = null
         fun testerSp(): Speaker? {
             if (tester == null) tester = try {
-                Speaker(a, pr).also { sp -> sp.onAiError = { m -> Toast.makeText(a, m, Toast.LENGTH_LONG).show() } }
+                Speaker(a, pr).also { sp -> sp.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) } }
             } catch (_: Throwable) { null }
             return tester
         }
@@ -2001,7 +1999,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
                                             drawVoice()
                                         } else {
                                             btn.text = "⬇  Tải giọng (${pack.downloadMb} MB)"
-                                            Toast.makeText(a, err, Toast.LENGTH_LONG).show()
+                                            ErrorLog.add(ErrorLog.AREA_VOICE, "Tải giọng đọc lỗi: $err")
                                         }
                                     }
                                 }.start()
@@ -2138,7 +2136,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
                 Toast.LENGTH_LONG
             ).show()
         } catch (e: Throwable) {
-            Toast.makeText(this, "Không mở được khung chọn vùng: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không mở được khung chọn vùng: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

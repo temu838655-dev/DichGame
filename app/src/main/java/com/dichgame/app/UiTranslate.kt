@@ -20,7 +20,6 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.Toast
 
 /**
  * Lớp phủ bản dịch lên chữ giao diện của game (menu, vật phẩm, kỹ năng, nhiệm vụ, mô tả, thông báo...): mỗi khối chữ đọc được trên
@@ -207,7 +206,6 @@ class UiTranslate(
     private var gen = 0
     private var gameScope = ""
     private fun scope(p: Prefs) = listOf(p.profile, PackStore.gameName(p), p.game, p.lang, p.glossary, p.cast).joinToString("\u0000")
-    private var lastNoticeAt = 0L
     private var pumping = false
 
     /** [via]/[at]: bản dịch đang hiện do đâu và từ lúc nào; bản dịch máy (AI đang lỗi) được dịch lại bằng AI khi AI dùng được ([upgrading]: đang chờ bản mới). */
@@ -247,7 +245,7 @@ class UiTranslate(
     private fun finishOnce(msg: String? = null) {
         val cb = onDone
         stop()
-        if (!msg.isNullOrEmpty()) Toast.makeText(act, msg, Toast.LENGTH_LONG).show()
+        if (!msg.isNullOrEmpty()) ErrorLog.add(ErrorLog.AREA_TRANSLATE, msg)
         cb?.invoke()
     }
 
@@ -273,7 +271,6 @@ class UiTranslate(
             ocr = Ocr(pr, lang)
             val tr = TextTranslator(act, pr, lang)
             tt = tr
-            tr.onFallback = { m -> notice(m) }
             val ctx = act.applicationContext
             Thread { try { PackStore.memory(ctx, pr).warm() } catch (_: Throwable) {} }.start()
             val preparationGeneration = gen
@@ -287,7 +284,7 @@ class UiTranslate(
         } catch (e: Throwable) {
             Log.e(TAG, "start loi", e)
             stop()
-            Toast.makeText(act, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không bật được dịch giao diện: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -315,10 +312,7 @@ class UiTranslate(
     fun release() = stop()
 
     private fun notice(m: String) {
-        val now = System.currentTimeMillis()
-        if (m.isEmpty() || now - lastNoticeAt < 8000) return
-        lastNoticeAt = now
-        Toast.makeText(act, m, Toast.LENGTH_LONG).show()
+        if (m.isNotEmpty()) ErrorLog.add(ErrorLog.AREA_TRANSLATE, m)
     }
 
     /** Chế độ một lần: xong thì giữ bản dịch rồi tự tắt; quá lâu hoặc không thấy chữ thì dừng kèm báo. Trả true nếu đã tắt. */

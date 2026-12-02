@@ -76,7 +76,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         if (!running || speaker == null) return
         runCatching { speaker?.shutdown() }
         speaker = try {
-            Speaker(act, Prefs(act)).also { sp -> sp.onAiError = { m -> Toast.makeText(act, m, Toast.LENGTH_LONG).show() }; if (Prefs(act).voiceEngine == "offline") sp.prepare() }
+            Speaker(act, Prefs(act)).also { sp -> sp.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) }; if (Prefs(act).voiceEngine == "offline") sp.prepare() }
         } catch (_: Throwable) { null }
     }
 
@@ -191,7 +191,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         if (!running) return
         if (on && speaker == null) {
             try {
-                speaker = Speaker(act, Prefs(act)).also { sp -> sp.onAiError = { m -> Toast.makeText(act, m, Toast.LENGTH_LONG).show() } }
+                speaker = Speaker(act, Prefs(act)).also { sp -> sp.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) } }
             } catch (_: Throwable) { speaker = null }
         } else if (!on) {
             runCatching { speaker?.shutdown() }
@@ -225,7 +225,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         try {
             ocr = Ocr(pr, lang)
             if (speak) {
-                speaker = Speaker(act, pr).also { sp -> sp.onAiError = { m -> Toast.makeText(act, m, Toast.LENGTH_LONG).show() } }
+                speaker = Speaker(act, pr).also { sp -> sp.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) } }
             }
             activeGameContext = gameContext(pr)
             speakers = SpeakerBook(PackStore.cast(pr).map { it.name } + pr.detectedSpeakers())
@@ -245,13 +245,14 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
                 tr.prepareForPlayback { ok ->
                     if (!running || tt !== tr) return@prepareForPlayback
                     if (ok) { ready = true; notice(""); Log.i(TAG, "san sang") }
-                    else notice("Không tải được mô hình dịch. Kiểm tra mạng rồi tắt/bật dịch lại.")
+                    else { notice(""); ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không tải được mô hình dịch. Kiểm tra mạng rồi tắt/bật dịch lại.") }
                 }
             }
             handler.postDelayed(tick, pr.scanMs.toLong().coerceIn(150L, 3000L))
         } catch (e: Throwable) {
             Log.e(TAG, "start loi", e)
             CrashLog.mark("dich:loi " + e.javaClass.simpleName)
+            ErrorLog.add(ErrorLog.AREA_SYSTEM, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}")
             Toast.makeText(act, "Không bật được dịch phụ đề: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
             stop()
         }
@@ -431,8 +432,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     }
 
     private fun reportErr(m: String) {
-        val now = System.currentTimeMillis()
-        if (now - lastErrAt > 8000) { lastErrAt = now; notice(m) }
+        ErrorLog.add(ErrorLog.AREA_OCR, m)
     }
 
     /** Thông báo của app (đang tải, lỗi...): thay dòng phụ đề đang hiện. */
@@ -631,8 +631,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
                 next(i + 1)
             } else {
                 t.translateFull(line.text, line.speaker) { tr ->
-                    Log.i(TAG, "dich: ${tr.text}")
-                    out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                    if (tr.usable) out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
                     next(i + 1)
                 }
             }
@@ -730,7 +729,6 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
             lang = newLang
             langTrack?.current = newLang
             stats.inc("doi_ngon_ngu")
-            Toast.makeText(act, "Chữ trong game đã đổi sang ${Prefs.srcNameOf(newLang)}: đã chuyển bộ dịch.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -765,11 +763,6 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
             val b = sb.length
             sb.append(c.tr.text)
             sb.setSpan(ForegroundColorSpan(fg), b, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (c.unsure) {
-                val u = sb.length
-                sb.append(" (?)")
-                sb.setSpan(ForegroundColorSpan(0xFFFFB74D.toInt()), u, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
             sb.append("\n")
             sb.setSpan(RelativeSizeSpan(1.15f), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -777,7 +770,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         view.text = sb
         view.visibility = if (pr.listenOnly) View.GONE else View.VISIBLE
         val vi = cards.joinToString(" ") { it.tr.text }
-        val scene = cards.filterNot { it.tr.uncertain }.map { VoiceLine(it.tr.text, it.speaker, it.tr.delivery) }
+        val scene = cards.filter { it.tr.usable }.map { VoiceLine(it.tr.text, it.speaker, it.tr.delivery) }
         val tvSpeaks = speak && tvSpeakOn() && !tvVoiceOn() && scene.size == cards.size
         val tvText = if (tvSpeaks || cards.none { it.speaker != null }) cards.joinToString(" ") { it.tr.caption }
         else cards.joinToString("\n") { (it.speaker?.let { n -> "$n: " } ?: "") + it.tr.caption }
@@ -811,7 +804,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
                 sendTv("sub", text, true, force = true)
                 if (!tvVoiceWarned) {
                     tvVoiceWarned = true
-                    handler.post { Toast.makeText(act, "Không gửi được tiếng sang TV ($err). TV đọc bằng giọng của TV.", Toast.LENGTH_LONG).show() }
+                    ErrorLog.add(ErrorLog.AREA_AUDIO, "Không gửi được tiếng sang TV ($err). TV đọc bằng giọng của TV.")
                 }
             }
         }

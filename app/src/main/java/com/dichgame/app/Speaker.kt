@@ -2,9 +2,12 @@ package com.dichgame.app
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.PlaybackParams
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -108,7 +111,63 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
 
     /** Được gọi (ở luồng chính) khi giọng AI lỗi; Speaker tự đọc bằng giọng máy thay thế. */
     var onAiError: ((String) -> Unit)? = null
-    private var aiErrorShown = false
+
+    /** Báo (ở luồng chính) khi bắt đầu và khi ngừng đọc; ngừng đọc chỉ báo sau một nhịp nghỉ để không chập chờn giữa hai câu liền nhau. */
+    var onSpeaking: ((Boolean) -> Unit)? = null
+    private var lastSpeaking = false
+    private val am by lazy { app.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private var focus: AudioFocusRequest? = null
+    private val speechAttrs: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val idleCheck = Runnable { settleSpeaking() }
+
+    private fun isBusy(): Boolean {
+        val clipBusy = synchronized(lock) { (nowPlaying != null && SystemClock.elapsedRealtime() < nowEnds) || !clips.isEmpty() }
+        return clipBusy || utterances.isNotEmpty()
+    }
+
+    /** Luồng chính: cập nhật trạng thái đang đọc. Đang bận thì xin hạ tiếng ứng dụng khác; hết bận 0,7 giây mới trả lại. */
+    private fun notifySpeaking() {
+        if (disposed) return
+        if (isBusy()) {
+            main.removeCallbacks(idleCheck)
+            if (!lastSpeaking) {
+                lastSpeaking = true
+                requestDuck()
+                onSpeaking?.invoke(true)
+            }
+        } else if (lastSpeaking) {
+            main.removeCallbacks(idleCheck)
+            main.postDelayed(idleCheck, IDLE_TAIL_MS)
+        }
+    }
+
+    private fun settleSpeaking() {
+        if (disposed || isBusy() || !lastSpeaking) return
+        lastSpeaking = false
+        abandonDuck()
+        onSpeaking?.invoke(false)
+    }
+
+    private fun requestDuck() {
+        try {
+            val r = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(speechAttrs)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener { }
+                .build().also { focus = it }
+            am.requestAudioFocus(r)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun abandonDuck() {
+        try { focus?.let { am.abandonAudioFocusRequest(it) } } catch (_: Throwable) { }
+    }
+
+    private fun postNotify() { if (!disposed) main.post { notifySpeaking() } }
 
     init {
         prepare()
@@ -116,12 +175,13 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
             if (!disposed && status == TextToSpeech.SUCCESS) {
                 tts?.setLanguage(Locale("vi", "VN"))
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { finished(utteranceId) }
+                    override fun onStart(utteranceId: String?) { postNotify() }
+                    override fun onDone(utteranceId: String?) { finished(utteranceId); postNotify() }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { finished(utteranceId) }
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) { finished(utteranceId) }
+                    override fun onError(utteranceId: String?) { finished(utteranceId); postNotify() }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) { finished(utteranceId); postNotify() }
                 })
+                try { tts?.setAudioAttributes(speechAttrs) } catch (_: Throwable) { }
                 applyVoice()
                 ready = true
                 val waiting = synchronized(pendingSystemLock) {
@@ -281,8 +341,10 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
         utterances.add(id)
         count("doc_doc")
         try {
-            if (t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) finished(id)
+            val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
+            if (t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) finished(id)
         } catch (_: Exception) { finished(id) }
+        postNotify()
     }
 
     // ---------------- Giọng AI ----------------
@@ -333,6 +395,7 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
         if (waited) count("doc_cho")
         if (dropped.isNotEmpty()) count("doc_bo", dropped.size.toLong())
         submit { prepareClips() }
+        postNotify()
     }
 
     private fun discard(c: Clip) {
@@ -350,7 +413,7 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
             val clip = synchronized(lock) { clips.firstOrNull { it.alive && it.track == null && it.failed == null } } ?: return
             var built: AudioTrack? = null
             try {
-                val pcm = clip.synth { clip.alive && !disposed && clip.gen == seq.get() }
+                val pcm = PcmLoudness.normalize(clip.synth { clip.alive && !disposed && clip.gen == seq.get() })
                 if (clip.alive && !disposed) {
                     if (pcm.data.isEmpty()) throw IllegalStateException("Âm thanh rỗng")
                     built = buildTrack(pcm)
@@ -374,12 +437,7 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
     private fun buildTrack(pcm: Pcm): AudioTrack {
         val ch = if (pcm.channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val t = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
+            .setAudioAttributes(speechAttrs)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -404,6 +462,11 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
      * khi câu đang phát hết giờ, hoặc khi có câu mới. Câu chờ quá cũ bị bỏ; câu tạo lỗi thì đọc bằng giọng máy.
      */
     private fun tryPlay() {
+        tryPlayInner()
+        notifySpeaking()
+    }
+
+    private fun tryPlayInner() {
         if (disposed) return
         var fb: Clip? = null
         var wait = 0L
@@ -520,15 +583,12 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
     }
 
     private fun fallback(text: String, d: Delivery?, e: Throwable) {
-        if (!aiErrorShown) {
-            aiErrorShown = true
-            val m = when {
-                e is OfflineVoiceException || e is LinkageError -> (e.message ?: "Giọng offline không dùng được") + " Đọc bằng giọng máy."
-                e is AiException -> "Giọng AI lỗi ${e.code}, đọc bằng giọng máy."
-                else -> "Giọng AI không dùng được, đọc bằng giọng máy."
-            }
-            onAiError?.invoke(m)
+        val m = when {
+            e is OfflineVoiceException || e is LinkageError -> (e.message ?: "Giọng offline không dùng được") + " Đọc bằng giọng máy."
+            e is AiException -> "Giọng AI lỗi ${e.code}: ${e.message.orEmpty()} Đọc bằng giọng máy."
+            else -> "Giọng AI không dùng được (${e.message ?: e.javaClass.simpleName}), đọc bằng giọng máy."
         }
+        onAiError?.invoke(m)
         speakSystem(text, false, d)
     }
 
@@ -545,10 +605,14 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
         }
         main.removeCallbacks(advance)
         try { tts?.stop() } catch (_: Exception) {}
+        postNotify()
     }
 
     fun shutdown() {
+        val wasSpeaking = lastSpeaking
         disposed = true
+        main.removeCallbacks(idleCheck)
+        if (wasSpeaking) { lastSpeaking = false; abandonDuck(); try { onSpeaking?.invoke(false) } catch (_: Throwable) { } }
         synchronized(pendingSystemLock) { pendingSystem.clear() }
         utterances.clear()
         tvSeq.incrementAndGet()
@@ -564,5 +628,9 @@ class Speaker(ctx: Context, private val p: Prefs, private val onReady: (() -> Un
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         tts = null
         ready = false
+    }
+
+    private companion object {
+        const val IDLE_TAIL_MS = 700L
     }
 }
