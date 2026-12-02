@@ -123,29 +123,68 @@ class KeyRingTest {
     }
 
 
-    @Test fun acquireReservesKeysAcrossConcurrentRequestsAndReleasesThem() {
-        assertEquals("A", KeyRing.acquire(keys, m, 0))
-        assertEquals("B", KeyRing.acquire(keys, m, 0))
-        assertEquals("C", KeyRing.acquire(keys, m, 0))
-        assertNull(KeyRing.acquire(keys, m, 0))
-        assertTrue(KeyRing.hasInFlight(keys, m, 0))
-        // A failed request must still release its lease through finally in Ai.withGeminiKey.
-        KeyRing.release("B", m)
-        assertEquals("B", KeyRing.acquire(keys, m, 0))
-        KeyRing.release("A", m)
-        KeyRing.release("B", m)
-        KeyRing.release("C", m)
-        assertFalse(KeyRing.hasInFlight(keys, m, 0))
-        assertEquals("A", KeyRing.acquire(keys, m, 0))
+    @Test fun concurrentRequestsShareTheCurrentKeyWithoutFakeBusyErrors() {
+        assertEquals("A", KeyRing.pick(keys, m, 0))
+        assertEquals("A", KeyRing.pick(keys, m, 0))
+        assertEquals("A", KeyRing.pick(keys, m, 0))
     }
 
-    @Test fun quotaReportWhileReservedReleasesKeyForCooldownNotReuse() {
-        assertEquals("A", KeyRing.acquire(keys, m, 0))
+    @Test fun keysRotateOneByOneInOrderWhenEachRunsOut() {
+        assertEquals("A", KeyRing.pick(keys, m, 0))
+        KeyRing.success("A", m)
         assertTrue(KeyRing.report("A", m, quota(60_000), now = 0))
-        KeyRing.release("A", m)
-        assertEquals("B", KeyRing.acquire(keys, m, 1))
-        assertEquals(KeyRing.State.QUOTA, KeyRing.status("A", m, 1).state)
-        KeyRing.release("B", m)
+        assertEquals("B", KeyRing.pick(keys, m, 1))
+        assertTrue(KeyRing.success("B", m))
+        assertTrue(KeyRing.report("B", m, quota(60_000), now = 2))
+        assertEquals("C", KeyRing.pick(keys, m, 3))
+        KeyRing.success("C", m)
+        assertTrue(KeyRing.report("C", m, quota(60_000), now = 4))
+        assertNull(KeyRing.pick(keys, m, 5))
+        assertTrue(KeyRing.waitMs(keys, m, 5) > 0L)
+    }
+
+    @Test fun nextKeyAfterTheCurrentOneIsTriedBeforeGoingBackToTheFirst() {
+        KeyRing.success("B", m)
+        KeyRing.report("B", m, quota(60_000), now = 0)
+        assertEquals("C", KeyRing.pick(keys, m, 1))
+    }
+
+    @Test fun currentKeyIsKeptWhileItStillWorksEvenIfAnEarlierKeyRecovered() {
+        KeyRing.report("A", m, quota(1_000), now = 0)
+        KeyRing.success("B", m)
+        assertEquals("B", KeyRing.pick(keys, m, 120_000))
+    }
+
+    @Test fun exhaustedKeyComesBackAfterItsCooldownWhenTheOthersAreOut() {
+        KeyRing.report("A", m, quota(30_000), now = 0)
+        KeyRing.report("B", m, quota(60_000), now = 0)
+        KeyRing.report("C", m, quota(90_000), now = 0)
+        assertNull(KeyRing.pick(keys, m, 10_000))
+        assertEquals("A", KeyRing.pick(keys, m, 31_000))
+    }
+
+    @Test fun disabledApiOrSuspendedProjectRotatesToTheNextKey() {
+        val disabled = AiException(403, "Generative Language API has not been used in project 123 before or it is disabled.", badKey = KeyRing.isBadKey(403, """{"error":{"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}"""))
+        assertTrue(disabled.badKey)
+        assertTrue(KeyRing.report("A", m, disabled, now = 0))
+        assertEquals("B", KeyRing.pick(keys, m, 1))
+        assertEquals(KeyRing.State.BAD, KeyRing.status("A", m, 1).state)
+        assertEquals(KeyRing.State.BAD, KeyRing.status("A", "other-model", 1).state)
+    }
+
+    @Test fun projectLevelForbiddenErrorsCountAsBadKeyButModelAccessDoesNot() {
+        assertTrue(KeyRing.isBadKey(403, """{"error":{"message":"Permission denied: Consumer 'api_key:AIza' has been suspended.","details":[{"reason":"CONSUMER_SUSPENDED"}]}}"""))
+        assertTrue(KeyRing.isBadKey(403, """{"error":{"message":"Your project has been denied access. Please contact support."}}"""))
+        assertTrue(KeyRing.isBadKey(403, """{"error":{"details":[{"reason":"API_KEY_SERVICE_BLOCKED"}]}}"""))
+        assertTrue(KeyRing.isBadKey(403, """{"error":{"details":[{"reason":"API_KEY_IP_ADDRESS_BLOCKED"}]}}"""))
+        assertFalse(KeyRing.isBadKey(403, """{"error":{"message":"Model not enabled for this project"}}"""))
+        assertFalse(KeyRing.isBadKey(429, "SERVICE_DISABLED"))
+        assertFalse(KeyRing.isBadKey(503, "has been suspended"))
+    }
+
+    @Test fun maskKeepsOnlyTheLastCharacters() {
+        assertEquals("…WXYZ", KeyRing.mask("AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        assertEquals("…", KeyRing.mask("short"))
     }
 
     @Test fun humanWait() {

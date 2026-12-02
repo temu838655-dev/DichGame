@@ -10,8 +10,14 @@ class GeminiRequestTest {
         val contents = body.getJSONArray("contents")
         val parts = contents.getJSONObject(0).getJSONArray("parts")
         assertEquals("Translate: hello", parts.getJSONObject(0).getString("text"))
-        assertEquals(512, body.getJSONObject("generationConfig").getInt("maxOutputTokens"))
+        assertEquals(Ai.OUTPUT_TOKENS, body.getJSONObject("generationConfig").getInt("maxOutputTokens"))
         assertTrue(!body.has("safetySettings"))
+    }
+
+    @Test fun outputLimitCanBeRaisedForTruncatedAnswers() {
+        val body = Ai.geminiBody("hello", withSafety = false, maxTokens = Ai.OUTPUT_TOKENS_RETRY)
+        assertEquals(Ai.OUTPUT_TOKENS_RETRY, body.getJSONObject("generationConfig").getInt("maxOutputTokens"))
+        assertTrue(Ai.OUTPUT_TOKENS_RETRY > Ai.OUTPUT_TOKENS)
     }
 
     @Test fun safetySettingsAreOnlyIncludedWhenRequested() {

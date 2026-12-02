@@ -70,6 +70,9 @@ object AiRetry {
     /** Mã giả cho lỗi "AI từ chối vì bộ lọc nội dung" (không phải mã HTTP). */
     const val CODE_BLOCKED = -1
 
+    /** Mã giả cho lỗi "AI trả lời bị cắt giữa chừng vì hết giới hạn token": bản dịch dở dang không được dùng. */
+    const val CODE_TRUNCATED = -2
+
     fun kindOf(e: Throwable): Kind = when (e) {
         is AiException -> when {
             e.billingLimit -> Kind.BILLING
@@ -189,8 +192,9 @@ object AiRetry {
             sb.append(part.optString("text", ""))
         }
         val text = sb.toString().trim()
-        if (text.isNotEmpty()) return text
         val fr = c.optString("finishReason", "")
+        if (fr == "MAX_TOKENS") throw AiException(CODE_TRUNCATED, "Phản hồi AI bị cắt giữa chừng (hết giới hạn token)")
+        if (text.isNotEmpty()) return text
         if (fr in setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY")) {
             throw AiException(CODE_BLOCKED, "Bộ lọc nội dung chặn câu này: $fr")
         }

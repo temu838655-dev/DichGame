@@ -6,14 +6,6 @@ import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * [retryAfterMs]: máy chủ bảo chờ bao lâu rồi thử lại (0 nếu không nói). [perDay]: hết hạn mức theo ngày (chờ tới hôm sau).
- * [badKey]: chính khóa này sai, hết hạn hoặc bị thu hồi.
- */
-class AiException(
-    val code: Int, message: String, val retryAfterMs: Long = 0L, val perDay: Boolean = false, val badKey: Boolean = false, val billingLimit: Boolean = false,
-) : Exception(message)
-
 /** Dịch bằng AI đám mây: Google Gemini hoặc CloudAPI (chuẩn OpenAI /chat/completions). Hàm ở đây chặn luồng, hãy gọi từ luồng nền. */
 object Ai {
     private val requestDeduplicator = RequestDeduplicator<String, String>()
@@ -153,8 +145,8 @@ object Ai {
         val keys = p.geminiKeys()
         if (keys.isEmpty()) throw AiException(401, "Chưa có khóa Gemini", badKey = true)
         var last: AiException? = null
-        while (true) {
-            val k = KeyRing.acquire(keys, scope) ?: break
+        for (attempt in 0..keys.size) {
+            val k = KeyRing.pick(keys, scope) ?: break
             try {
                 val r = call(k)
                 if (KeyRing.success(k, scope)) SessionStats.live.inc("khoa_doi")
@@ -162,18 +154,18 @@ object Ai {
             } catch (e: AiException) {
                 last = e
                 if (!KeyRing.report(k, scope, e)) throw e
+                ErrorLog.add(
+                    ErrorLog.AREA_KEY,
+                    "Khóa ${KeyRing.mask(k)} ${if (e.badKey) "không dùng được" else "hết lượt"} ở $scope, đã đổi khóa khác: ${e.message.orEmpty()}",
+                    e.code,
+                )
                 if (e.billingLimit) throw e
-            } finally {
-                KeyRing.release(k, scope)
             }
         }
         if (KeyRing.allBad(keys)) throw last ?: AiException(401, "Mọi khóa Gemini đều sai hoặc bị thu hồi", badKey = true)
         val billingWait = KeyRing.billingWaitMs(scope)
         if (billingWait > 0L) {
             throw AiException(429, "Tài khoản/dự án AI đã chạm giới hạn thanh toán hoặc chi tiêu.", billingWait, billingLimit = true)
-        }
-        if (KeyRing.hasInFlight(keys, scope)) {
-            throw AiException(503, "Các khóa API đang được request khác sử dụng; thử lại sau.", retryAfterMs = 500L)
         }
         throw AiException(429, "Mọi khóa Gemini đều hết lượt", KeyRing.waitMs(keys, scope), perDay = last?.perDay == true)
     }
@@ -188,15 +180,33 @@ object Ai {
     /** Model nào đó từ chối trường safetySettings (lỗi 400) thì thôi không gửi nữa trong phiên này. */
     @Volatile private var safetyAccepted = true
 
-    internal fun geminiBody(prompt: String, withSafety: Boolean): JSONObject {
+    /** Giới hạn token đầu ra cho một câu dịch (model có "suy nghĩ" tính cả phần nghĩ vào đây) và mức tăng khi bị cắt giữa chừng. */
+    internal const val OUTPUT_TOKENS = 1024
+    internal const val OUTPUT_TOKENS_RETRY = 4096
+
+    internal fun geminiBody(prompt: String, withSafety: Boolean, maxTokens: Int = OUTPUT_TOKENS): JSONObject {
         val body = JSONObject().put("contents", JSONArray().put(
             JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
         ))
-        body.put("generationConfig", JSONObject().put("maxOutputTokens", 512))
+        body.put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
         if (withSafety) body.put("safetySettings", JSONArray().apply {
             for (c in SAFETY_CATEGORIES) put(JSONObject().put("category", c).put("threshold", "BLOCK_NONE"))
         })
         return body
+    }
+
+    private fun geminiAsk(p: Prefs, url: String, prompt: String, maxTokens: Int): String {
+        val r = try {
+            geminiPost(p, url, geminiBody(prompt, safetyAccepted, maxTokens))
+        } catch (e: AiException) {
+            if (safetyAccepted && AiRetry.shouldRetryWithoutSafetySettings(e.code, e.message.orEmpty())) {
+                // Chỉ fallback khi response nêu rõ safetySettings không tương thích; không retry lỗi key/model/request 400 chung chung.
+                val r2 = geminiPost(p, url, geminiBody(prompt, false, maxTokens))
+                safetyAccepted = false
+                r2
+            } else throw e
+        }
+        return AiRetry.geminiText(r)
     }
 
     /** Một lần gọi AI (không thử lại). Dịch câu thì dùng [translateRetry]. */
@@ -206,22 +216,19 @@ object Ai {
                 .put("model", p.cloudModel)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
             val r = post(cloudEndpoint(p.cloudUrl), body, mapOf("Authorization" to "Bearer " + p.cloudKey), metric = "api_dich_cloud")
-            JSONObject(r).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+            val choice = JSONObject(r).getJSONArray("choices").getJSONObject(0)
+            if (choice.optString("finish_reason", "") == "length") throw AiException(AiRetry.CODE_TRUNCATED, "Phản hồi AI bị cắt giữa chừng (hết giới hạn token)")
+            choice.getJSONObject("message").getString("content")
         } else {
             val model = p.geminiModel.trim()
             if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw AiException(400, "Tên model Gemini không hợp lệ. Chỉ dùng mã model, không thêm URL hoặc tham số.")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-            val r = try {
-                geminiPost(p, url, geminiBody(prompt, safetyAccepted))
+            try {
+                geminiAsk(p, url, prompt, OUTPUT_TOKENS)
             } catch (e: AiException) {
-                if (safetyAccepted && AiRetry.shouldRetryWithoutSafetySettings(e.code, e.message.orEmpty())) {
-                    // Chỉ fallback khi response nêu rõ safetySettings không tương thích; không retry lỗi key/model/request 400 chung chung.
-                    val r2 = geminiPost(p, url, geminiBody(prompt, false))
-                    safetyAccepted = false
-                    r2
-                } else throw e
+                if (e.code != AiRetry.CODE_TRUNCATED) throw e
+                geminiAsk(p, url, prompt, OUTPUT_TOKENS_RETRY)
             }
-            AiRetry.geminiText(r)
         }
         val t = out.trim()
         if (t.isEmpty()) throw AiException(0, "Phản hồi rỗng")

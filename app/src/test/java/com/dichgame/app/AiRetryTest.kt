@@ -273,6 +273,15 @@ class AiRetryTest {
         }
     }
 
+    @Test fun answerCutByTokenLimitIsNeverAcceptedAsTranslation() {
+        try { AiRetry.geminiText(gem("Tôi sẽ đi tới", "MAX_TOKENS")); fail("bản dịch dở dang phải bị loại") }
+        catch (e: AiException) { assertEquals(AiRetry.CODE_TRUNCATED, e.code) }
+    }
+
+    @Test fun finishedAnswerStillAccepted() {
+        assertEquals("Tôi sẽ đi tới đó.", AiRetry.geminiText(gem("Tôi sẽ đi tới đó.", "STOP")))
+    }
+
     @Test fun explainMentionsWhatToDo() {
         assertTrue(AiRetry.explain(AiRetry.Kind.QUOTA, 429, 21_000).contains("21 giây"))
         assertTrue(AiRetry.explain(AiRetry.Kind.QUOTA, 429, 0).contains("hạn mức"))
