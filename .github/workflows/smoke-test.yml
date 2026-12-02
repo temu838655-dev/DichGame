@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Chỉ chạy một phần (để trống = chạy đủ; cachdich = trang Cách dịch; caidat = 4 trang Cài đặt; kho = Kho game và Bộ nhớ dịch)"
+        description: "Chỉ chạy một phần (để trống = chạy đủ; cachdich = trang Cách dịch; caidat = 4 trang Cài đặt; kho = Kho game và Bộ nhớ dịch; ocr = dịch video web: chữ thường, chữ mờ, tự nhận ngôn ngữ)"
         required: false
         default: ""
   push:
