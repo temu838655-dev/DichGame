@@ -52,7 +52,7 @@ class SettingsActivity : Activity() {
                     "── 28/11 20:41 ──\nBài thử: app bị đóng đột ngột (dữ liệu mẫu của bản debug).\njava.lang.IllegalStateException: mẫu\n  at com.dichgame.app.Demo.run(Demo.kt:1)\n\n" +
                         "── 27/11 09:12 ──\nBài thử: lần đóng đột ngột cũ hơn (dữ liệu mẫu).\n")
             } catch (_: Exception) {}
-            "errlog-empty" -> CrashLog.clearHistory(this)
+            "errlog-empty" -> { CrashLog.clearHistory(this); ErrorLog.clear() }
         }
     }
 
@@ -126,7 +126,7 @@ class SettingsActivity : Activity() {
             note("Báo khi có bản mới của app lúc mở app, rồi cập nhật ngay trong app. Tắt thì chỉ kiểm tra khi bấm “Kiểm tra bản mới” trong Giới thiệu và hỗ trợ.")
             group(null, 0, 18) {
                 addView(SUi.hubRow(a, Ui.iconTile(a, ToolIcon.Kind.WARN, Color.parseColor("#B58CFF"), Color.parseColor("#7C4DE8")),
-                    "Nhật ký lỗi", if (CrashLog.history(a).isEmpty()) "Chưa có" else "Có sự cố") { open("errlog") })
+                    "Nhật ký lỗi", if (CrashLog.history(a).isEmpty() && ErrorLog.isEmpty()) "Chưa có" else "Có ghi chép") { open("errlog") })
                 divide(70)
                 addView(SUi.hubRow(a, Ui.iconTile(a, ToolIcon.Kind.DOC, Color.parseColor("#B8B2AA"), Color.parseColor("#7F7A74")),
                     "Giấy phép mã nguồn mở", null) { startActivity(Intent(a, LicensesActivity::class.java)) })
@@ -142,11 +142,16 @@ class SettingsActivity : Activity() {
     private fun errorLogPage() {
         val a = this
         screen("Nhật ký lỗi") {
-            val log = CrashLog.history(a)
+            val crashes = CrashLog.history(a)
+            val runtime = ErrorLog.render()
+            val log = listOf(
+                if (runtime.isEmpty()) "" else "── Lỗi khi dịch, đọc giọng, quét chữ ──\n$runtime",
+                if (crashes.isEmpty()) "" else "── App bị đóng đột ngột ──\n$crashes",
+            ).filter { it.isNotEmpty() }.joinToString("\n\n")
             if (log.isEmpty()) {
                 group(null, 20, 4) {
-                    addView(Ui.tv(a, "Chưa có lần nào app bị đóng đột ngột.", 16f, Ui.TEXT, true))
-                    addView(Ui.tv(a, "Khi app gặp sự cố, thông tin sự cố được lưu ở đây (mới nhất ở trên cùng) để bạn xem lại hoặc gửi cho người làm app.", 13.5f, Ui.SUB), Ui.lpm(a, 6, 0))
+                    addView(Ui.tv(a, "Chưa có lỗi nào được ghi.", 16f, Ui.TEXT, true))
+                    addView(Ui.tv(a, "Khi dịch, đọc giọng hay quét chữ gặp lỗi, app chỉ ghi vào đây (mới nhất ở trên cùng) và không hiện gì lên màn hình lúc chơi.", 13.5f, Ui.SUB), Ui.lpm(a, 6, 0))
                 }
             } else {
                 group(null, 16, 4) {
@@ -165,8 +170,8 @@ class SettingsActivity : Activity() {
                     addView(SUi.textRow(a, "Xóa nhật ký", Ui.DANGER) {
                         AlertDialog.Builder(a, R.style.DgDialog)
                             .setTitle("Xóa nhật ký lỗi?")
-                            .setMessage("Nhật ký sự cố trên máy này sẽ bị xóa, không hoàn tác được.")
-                            .setPositiveButton("Xóa") { _, _ -> CrashLog.clearHistory(a); render() }
+                            .setMessage("Toàn bộ nhật ký lỗi trên máy này sẽ bị xóa, không hoàn tác được.")
+                            .setPositiveButton("Xóa") { _, _ -> CrashLog.clearHistory(a); ErrorLog.clear(); render() }
                             .setNegativeButton("Giữ lại", null).show()
                     })
                 }

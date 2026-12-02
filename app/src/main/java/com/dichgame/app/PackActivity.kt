@@ -617,7 +617,7 @@ class PackActivity : Activity() {
         }
         if (voicePreview == null) {
             voicePreview = Speaker(this, p).apply {
-                onAiError = { message -> Toast.makeText(this@PackActivity, message, Toast.LENGTH_LONG).show() }
+                onAiError = { message -> ErrorLog.add(ErrorLog.AREA_VOICE, message); Toast.makeText(this@PackActivity, "Không nghe thử được giọng này. Chi tiết trong Cài đặt › Nhật ký lỗi.", Toast.LENGTH_SHORT).show() }
             }
         }
         voicePreview?.speak("Xin chào, đây là giọng đọc tiếng Việt của nhân vật $name.", speakerName = name, interrupt = true)
