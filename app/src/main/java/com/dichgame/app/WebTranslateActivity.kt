@@ -609,6 +609,7 @@ class WebTranslateActivity : Activity() {
         if (o == null || ocrFor != ocrLang()) {
             o?.close()
             o = Ocr(p, ocrLang())
+            Log.i(TAG, "tao bo doc chu: ${ocrLang()}")
             ocr = o
             ocrFor = ocrLang()
         }
@@ -936,7 +937,13 @@ class WebTranslateActivity : Activity() {
                 o.close()
                 val text = goodText(blocks)
                 val lang = probeLang(c, text)
-                if (lang != null && running) { stop(true); Log.i(TAG, "tu doan ngon ngu: $lang"); autoSwitch(lang) } else next(i + 1)
+                if (lang != null && running) {
+                    stop(true)
+                    Log.i(TAG, "tu doan ngon ngu: $lang")
+                    autoSwitch(lang)
+                    // đã có sẵn câu vừa đọc: dịch ngay khi bộ dịch mới sẵn sàng, khỏi đợi vòng quét kế tiếp
+                    if (switchingTo == lang) heldText = text
+                } else next(i + 1)
             }
         }
         next(0)
@@ -975,6 +982,7 @@ class WebTranslateActivity : Activity() {
         if (text.length < 2 || text.none { it.isLetterOrDigit() }) {
             miss++
             emptyScans++
+            if (emptyScans % 10 == 1) Log.i(TAG, "ocr khong ra chu (lan $emptyScans, bo doc ${ocrLang()}, ${blocks.size} khoi: ${blocks.firstOrNull()?.let { "'${it.text.take(30)}' conf=${it.conf}" } ?: "-"})")
             if (blank) blankScans++ else blankScans = 0
             if (miss >= 3 && lastShown.isNotEmpty()) {
                 lastShown = ""; lastCand = ""; lastProcessed = ""

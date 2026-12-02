@@ -222,7 +222,7 @@ caidat() {  # 4 trang Cài đặt, Giọng đọc, Phụ đề, Hồ sơ game v�
   ui_has "Xóa nhật ký lỗi?" || echo "Nhật ký lỗi: bấm Xóa không hiện hộp xác nhận" >> "$F"
   adb shell input keyevent KEYCODE_BACK; sleep 1
   sdemo errlog errlog-empty; shot caidat-errlog-trong
-  ui_has "Chưa có lần nào app bị đóng đột ngột." || echo "Nhật ký lỗi: trống mà không có dòng báo chưa có" >> "$F"
+  ui_has "Chưa có lỗi nào được ghi." || echo "Nhật ký lỗi: trống mà không có dòng báo chưa có" >> "$F"
   adb shell am force-stop "$PKG"
   adb logcat -d 2>&1 | grep "FATAL EXCEPTION" | head -20 >> "$F"
   [ -s "$F" ] || rm -f "$F"
@@ -343,6 +343,7 @@ shot web-ocrauto
 cat "$OUT/ocr-auto.txt"
 grep -q "DG_OCR.*tu doi ngon ngu: ja" "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: video chữ Nhật không được nhận ra" >> "$OUT/ocr-fail.txt"
 grep -q "DG_OCR.*vi: " "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: đã chuyển sang tiếng Nhật nhưng không ra bản dịch" >> "$OUT/ocr-fail.txt"
+awk '/tu doi ngon ngu: ja/{f=1} f&&/ocr doc duoc/{ok=1} END{exit !ok}' "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: sau khi chuyển sang tiếng Nhật vòng quét không đọc lại được chữ" >> "$OUT/ocr-fail.txt"
 adb shell am force-stop "$PKG"
 
 # Dịch phụ đề trong màn chơi (không cần ghi màn hình): SurfaceView vẽ sẵn phụ đề -> PixelCopy -> OCR -> dịch -> hiện (nhật ký DG_LIVE)
