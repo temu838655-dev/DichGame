@@ -631,7 +631,10 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
                 next(i + 1)
             } else {
                 t.translateFull(line.text, line.speaker) { tr ->
-                    if (tr.usable) out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                    if (tr.usable) {
+                        Log.i(TAG, "dich: ${tr.text}")
+                        out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                    }
                     next(i + 1)
                 }
             }

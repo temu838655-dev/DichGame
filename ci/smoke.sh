@@ -334,11 +334,15 @@ for i in $(seq 1 60); do
   adb logcat -d -s DG_OCR:I > "$OUT/ocr-auto.txt" 2>&1
   grep -q "DG_OCR.*tu doi ngon ngu: ja" "$OUT/ocr-auto.txt" && break
 done
-sleep 8
-adb logcat -d -s DG_OCR:I > "$OUT/ocr-auto.txt" 2>&1
+for i in $(seq 1 24); do
+  sleep 5
+  adb logcat -d -s DG_OCR:I > "$OUT/ocr-auto.txt" 2>&1
+  grep -q "DG_OCR.*vi: " "$OUT/ocr-auto.txt" && break
+done
 shot web-ocrauto
 cat "$OUT/ocr-auto.txt"
 grep -q "DG_OCR.*tu doi ngon ngu: ja" "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: video chữ Nhật không được nhận ra" >> "$OUT/ocr-fail.txt"
+grep -q "DG_OCR.*vi: " "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: đã chuyển sang tiếng Nhật nhưng không ra bản dịch" >> "$OUT/ocr-fail.txt"
 adb shell am force-stop "$PKG"
 
 # Dịch phụ đề trong màn chơi (không cần ghi màn hình): SurfaceView vẽ sẵn phụ đề -> PixelCopy -> OCR -> dịch -> hiện (nhật ký DG_LIVE)

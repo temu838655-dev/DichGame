@@ -494,7 +494,7 @@ class WebTranslateActivity : Activity() {
         val html = when (kind) {
             // chữ gần cùng màu với nền hoa văn, như phụ đề chìm trong hình video
             "ocrfaint" -> "<html><body style='margin:0;background:repeating-linear-gradient(115deg,#59626b 0,#626b74 14px,#566069 28px)'>" +
-                "<div style='position:absolute;left:5%;top:24%;width:90%;color:#6c757e;" +
+                "<div style='position:absolute;left:5%;top:24%;width:90%;color:#69727b;" +
                 "font:bold 28px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
             "ocrauto" -> "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
                 "color:#fff;font:bold 30px sans-serif;text-align:center'>今夜はどこへ行くの？ そばにいて。</div></body></html>"
@@ -882,7 +882,7 @@ class WebTranslateActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         val faint = !reader.isCloud && !blank && (now - faintAt >= 1200L || now - faintHitAt < 10_000L)
         if (faint) faintAt = now
-        val probeCopy = if (autoLang && !p.narrate && !reader.isCloud && !blank && !probing && probeFails < 3 && junkScans >= 3 &&
+        val probeCopy = if (autoLang && !p.narrate && !reader.isCloud && !blank && !probing && switchingTo == null && probeFails < 3 && junkScans >= 3 &&
             now - probeAt > 6_000L) {
             try { bmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
         } else null

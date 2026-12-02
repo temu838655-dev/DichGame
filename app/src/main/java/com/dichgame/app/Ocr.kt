@@ -140,7 +140,8 @@ class Ocr(private val p: Prefs, private val lang: String) {
         val l = local
         if (l != null) {
             processLocal(l, bmp, { first ->
-                if (!enhance || hasText(first, false)) { if (enhance) lastUsedFaint = false; recycleInput(bmp); ok(first) } else enhancedPasses(l, bmp, first, ok)
+                if (!enhance || (hasText(first, false) && meanConf(first) >= CONF_GOOD)) { if (enhance) lastUsedFaint = false; recycleInput(bmp); ok(first) }
+                else enhancedPasses(l, bmp, first, ok)
             }, { recycleInput(bmp); fail("") })
             return
         }
@@ -168,21 +169,45 @@ class Ocr(private val p: Prefs, private val lang: String) {
         }
     }
 
+    /** Độ tin cậy trung bình (theo độ dài chữ) của các khối trông như chữ thật; 0 nếu không có khối nào. */
+    private fun meanConf(blocks: List<Blk>): Float {
+        var sum = 0f
+        var w = 0
+        for (b in blocks) {
+            val c = OcrGuard.clean(b.text).replace('\n', ' ')
+            if (!OcrGuard.check(c, b.conf).ok) continue
+            val n = c.length.coerceAtLeast(1)
+            sum += b.conf * n
+            w += n
+        }
+        return if (w == 0) 0f else sum / w
+    }
+
+    /**
+     * Đọc lại trên ảnh đã làm rõ khi lần đọc thường không ra chữ hoặc chưa chắc chữ (dễ nhầm "me" thành "ne"),
+     * rồi giữ kết quả có độ tin cậy cao hơn. Bản đảo sáng tối chỉ thử khi vẫn chưa đủ chắc.
+     */
     private fun enhancedPasses(l: TextRecognizer, bmp: Bitmap, first: List<Blk>, ok: (List<Blk>) -> Unit) {
-        fun finish(r: List<Blk>, faint: Boolean = false) { lastUsedFaint = faint; recycleInput(bmp); main.post { ok(r) } }
+        var best: List<Blk>? = null
+        var bestConf = if (hasText(first, false)) meanConf(first) else -1f
+        fun finish() { lastUsedFaint = best != null; recycleInput(bmp); val r = best ?: first; main.post { ok(r) } }
         fun pass(invert: Boolean, next: (() -> Unit)?) {
             val e = try { enhanceBitmap(bmp, invert) } catch (_: Throwable) { null }
-            if (e == null) { finish(first); return }
+            if (e == null) { finish(); return }
             processLocal(l, e.first, { r ->
                 runCatching { e.first.recycle() }
                 val back = unscale(r, e.second)
-                if (hasText(back, true)) finish(back, true) else if (next != null) enhancer().execute(next) else finish(first)
-            }, { runCatching { e.first.recycle() }; finish(first) })
+                if (hasText(back, true)) {
+                    val c = meanConf(back)
+                    if (c > bestConf + 0.03f) { best = back; bestConf = c }
+                }
+                if (bestConf >= CONF_GOOD || next == null) finish() else enhancer().execute(next)
+            }, { runCatching { e.first.recycle() }; finish() })
         }
         try {
             enhancer().execute { pass(false) { pass(true, null) } }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            finish(first)
+            finish()
         }
     }
 
@@ -296,6 +321,9 @@ class Ocr(private val p: Prefs, private val lang: String) {
     } catch (_: Throwable) { 1f }
 
     companion object {
+        /** Độ tin cậy từ mức này trở lên thì khỏi đọc lại trên ảnh làm rõ. */
+        private const val CONF_GOOD = 0.9f
+
         /**
          * Ảnh thu nhỏ 64x32 (độ sáng) để quyết định có bỏ qua một lần đọc chữ hay không. Đủ mịn để một chữ mới hiện lên
          * làm ít nhất một ô đổi rõ rệt: dùng với [sameStrict], thà đọc thừa còn hơn bỏ sót câu thoại.
