@@ -3,7 +3,6 @@ package com.dichgame.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
@@ -26,9 +25,6 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
         java.util.concurrent.ArrayBlockingQueue<Runnable>(12)
     )
     @Volatile private var closed = false
-
-    /** Nếu đặt, mỗi lần dịch AI lỗi và phải dùng dịch trên máy thì gọi hàm này (thay vì hiện thông báo một lần). */
-    var onFallback: ((String) -> Unit)? = null
 
     private val local: Translator? = if (lang == "vi") null else Translation.getClient(
         TranslatorOptions.Builder()
@@ -123,11 +119,13 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
     }
 
     /**
-     * Kết quả một lần dịch. [uncertain]: bản dịch đã qua kiểm tra nhưng còn nghi ngờ (mất số, đổi tên, dài ngắn bất thường)
-     * hoặc dịch dự phòng cũng không đạt; giao diện đánh dấu "(?)" thay vì khẳng định. [via]: goi (gói Việt hoá), cache, ai, may.
+     * Kết quả một lần dịch. [uncertain]: bản dịch có nội dung nhưng còn nghi ngờ (mất số, đổi tên, dài ngắn bất thường); vẫn hiện và đọc,
+     * chỉ ghi chú vào nhật ký. [failed]: không có bản dịch dùng được (AI và dịch trên máy đều không đạt); [text] khi đó là câu gốc và
+     * không bao giờ được hiện hay đọc thành tiếng. [via]: goi (gói Việt hoá), cache, ai, may.
      */
-    class Tr(val text: String, val delivery: Delivery?, val uncertain: Boolean, val via: String) {
-        val caption get() = if (uncertain) "$text (?)" else text
+    class Tr(val text: String, val delivery: Delivery?, val uncertain: Boolean, val via: String, val failed: Boolean = false) {
+        val caption get() = text
+        val usable get() = !failed && text.isNotBlank()
     }
 
     /** Các câu đã dịch xong và đạt kiểm tra: gặp lại (khung hình lặp, nhân vật nói lại) thì dùng ngay, không gọi AI lần nữa. */
@@ -282,6 +280,7 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
                 return@execute
             }
             var chosen: Tr? = null
+            var suspect: Tr? = null
             var strict: String? = null
             val cool = Ai.coolingMs(p)
             if (cool > 0) {
@@ -297,7 +296,7 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
                 } catch (e: Exception) {
                     val kind = AiRetry.kindOf(e)
                     st.inc(AiRetry.statKey(kind))
-                    warn(AiRetry.explain(kind, (e as? AiException)?.code ?: 0, Ai.coolingMs(p), (e as? AiException)?.message))
+                    warn(AiRetry.explain(kind, (e as? AiException)?.code ?: 0, Ai.coolingMs(p), (e as? AiException)?.message), (e as? AiException)?.code ?: 0)
                 }
                 if (raw.isNullOrEmpty()) break
                 val parsed = if (emo) Emo.parse(raw) else Emo.Parsed(raw, null)
@@ -311,9 +310,15 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
                 }
                 st.inc("dich_loai")
                 strict = v.reasons.joinToString("; ")
+                warn("Bản dịch AI bị loại hoặc nghi ngờ: $strict")
+                // Bản nghi ngờ nhưng không sai số liệu/tên vẫn tốt hơn dịch máy; bản sai số hoặc tên thì bỏ.
+                val risky = v.reasons.any { it.startsWith("mất hoặc đổi số") || it.startsWith("thêm số") || it.startsWith("đổi tên") }
+                if (v.level == TranslationGuard.Level.SUSPECT && !risky) {
+                    suspect = Tr(fixed, if (emo) parsed.delivery ?: Emo.detect(text, fixed, pace) else null, true, "ai")
+                }
                 if (attempt == 1) st.inc("may_loai")
             }
-            val res = chosen
+            val res = chosen ?: suspect
             main.post {
                 if (!stillCurrent()) return@post
                 if (res != null) finish(res) else fallbackLocal()
@@ -327,15 +332,20 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
 
     private fun translateLocal(text: String, names: List<Pair<String, String>>, pace: Pace?, done: (Tr) -> Unit) {
         val l = local
-        if (l == null) { done(Tr(text, null, lang != "vi", "may")); return }
+        fun failed(why: String) {
+            ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Bỏ qua một câu vì không dịch được: $why", 0)
+            done(Tr(text, null, true, "may", failed = true))
+        }
+        if (l == null) { if (lang == "vi") done(Tr(text, null, false, "may")) else failed("chưa có bộ dịch trên máy"); return }
         val terms = PackStore.terms(p)
         val prot = terms.protect(text)
         fun ok(r: String) {
             SessionStats.live.inc("dich_may")
             val verdict = TranslationGuard.check(text, r, names, lang)
             if (verdict.level == TranslationGuard.Level.REJECT) {
-                done(Tr(text, null, true, "may"))
+                failed("bản dịch máy không đạt kiểm tra (${verdict.reasons.joinToString("; ")})")
             } else {
+                if (!verdict.ok) ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Bản dịch máy còn nghi ngờ: ${verdict.reasons.joinToString("; ")}", 0)
                 done(Tr(r, if (verdict.ok) deliveryOf(text, r, pace) else null, !verdict.ok, "may"))
             }
         }
@@ -347,22 +357,15 @@ class TextTranslator(private val ctx: Context, private val p: Prefs, private val
                     // bộ dịch làm mất mã giữ chỗ: dịch lại nguyên câu rồi sửa tên theo từ điển
                     l.translate(text)
                         .addOnSuccessListener { o2 -> ok(terms.fixOutput(o2)) }
-                        .addOnFailureListener { done(Tr(text, null, true, "may")) }
+                        .addOnFailureListener { failed("dịch trên máy lỗi: ${it.message.orEmpty()}") }
                 }
             }
-            .addOnFailureListener { done(Tr(text, null, true, "may")) }
+            .addOnFailureListener { failed("dịch trên máy lỗi: ${it.message.orEmpty()}") }
     }
 
-    private var lastWarnAt = 0L
-
-    /** Báo người dùng lý do câu này phải dịch máy. Có ô báo thì báo mỗi lần; không thì nhắn (Toast) tối đa mỗi 45 giây một lần. */
-    private fun warn(m: String) {
-        val cb = onFallback
-        if (cb != null) { main.post { if (!closed) cb(m) }; return }
-        val now = System.currentTimeMillis()
-        if (now - lastWarnAt < 45_000L) return
-        lastWarnAt = now
-        main.post { Toast.makeText(ctx.applicationContext, m, Toast.LENGTH_LONG).show() }
+    /** Ghi lý do câu này phải dịch máy vào nhật ký lỗi. Không hiện gì lên màn hình. */
+    private fun warn(m: String, code: Int = 0) {
+        ErrorLog.add(ErrorLog.AREA_TRANSLATE, m, code)
     }
 
     fun close() {

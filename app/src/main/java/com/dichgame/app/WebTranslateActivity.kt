@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.KeyEvent
@@ -185,7 +186,6 @@ class WebTranslateActivity : Activity() {
     private lateinit var adjustRow: View
     private lateinit var headRow: View
     private lateinit var bodyScroll: ScrollView
-    private lateinit var fallbackPill: View
     private lateinit var backBtn: TextView
     private lateinit var fwdBtn: TextView
     private val ui = Handler(Looper.getMainLooper())
@@ -204,6 +204,7 @@ class WebTranslateActivity : Activity() {
     private var lastProcessed = ""
     private var pendingText: String? = null
     private var scanBusy = false
+    private var scanStartedAt = 0L
     private var lastThumb: IntArray? = null
     private var lastCand = ""
     private var lastShown = ""
@@ -214,6 +215,20 @@ class WebTranslateActivity : Activity() {
     private var blankScans = 0
     private var failScans = 0
     private var copyFails = 0
+    // tự nhận ngôn ngữ video và đọc chữ mờ
+    private var srcLang = "en"
+    private var autoLang = true
+    private var langAuto: SourceLangAuto? = null
+    private var switchingTo: String? = null
+    private var skipRun = 0
+    private var junkScans = 0
+    private var probeAt = 0L
+    private var probing = false
+    private var probeFails = 0
+    private var faintAt = 0L
+    private var faintHitAt = 0L
+    private var latestSrc = ""
+    private var heldText: String? = null
 
     private val js = """
 (function(){
@@ -264,6 +279,16 @@ class WebTranslateActivity : Activity() {
       }
     } else if (s) s.remove();
   };
+  window.__dgDuck = function(on){
+    var els = document.querySelectorAll('video,audio');
+    for (var i = 0; i < els.length; i++) {
+      var v = els[i];
+      try {
+        if (on) { if (v.__dgVol === undefined) v.__dgVol = v.volume; v.volume = Math.min(v.volume, 0.12); }
+        else if (v.__dgVol !== undefined) { v.volume = v.__dgVol; v.__dgVol = undefined; }
+      } catch (e) {}
+    }
+  };
   setInterval(function(){ try { tracks(); dom(); } catch (e) {} }, 500);
 })();
 """
@@ -282,6 +307,8 @@ class WebTranslateActivity : Activity() {
         sp = getSharedPreferences("web", MODE_PRIVATE)
         source = sp.getString("source", "cc") ?: "cc"
         hideOrig = sp.getBoolean("hide", false)
+        autoLang = sp.getBoolean("autoLang", true)
+        srcLang = p.lang.takeIf { it != "vi" } ?: "en"
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
 
@@ -342,20 +369,6 @@ class WebTranslateActivity : Activity() {
         box.load(sp.getString("box", null))
         box.onChanged = { sp.edit().putString("box", box.save()).apply() }
         frame.addView(box, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        fallbackPill = Ui.hbox(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = Ui.bg(this@WebTranslateActivity, Color.parseColor("#E6201A10"), 18, Color.parseColor("#66FFA040"), 1)
-            setPadding(dp(12), dp(7), dp(10), dp(7))
-            addView(Ui.tv(this@WebTranslateActivity, "ⓘ Dịch dự phòng", 14f, Color.parseColor("#FFA040"), true))
-            addView(Ui.tv(this@WebTranslateActivity, "✕", 15f, Color.parseColor("#FFA040"), true).apply {
-                setPadding(dp(10), 0, dp(2), 0)
-                setOnClickListener { fallbackPill.visibility = View.GONE }
-            })
-            visibility = View.GONE
-        }
-        frame.addView(fallbackPill, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(8); rightMargin = dp(10)
-        })
         root.addView(frame, Ui.lp(MATCH_PARENT, 0, 1f))
 
         // ---- bảng dịch ở đáy
@@ -451,8 +464,10 @@ class WebTranslateActivity : Activity() {
         root.addView(panel)
         setContentView(root)
 
-        speaker = Speaker(this, p)
-        speaker?.onAiError = { m -> Toast.makeText(this, m, Toast.LENGTH_LONG).show() }
+        speaker = Speaker(this, p).also { sk ->
+            sk.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) }
+            sk.onSpeaking = { on -> duckVideo(on) }
+        }
         applyFont()
         applyOrientation()
         refresh()
@@ -463,11 +478,10 @@ class WebTranslateActivity : Activity() {
             "adjust" -> ui.postDelayed({ enterAdjust() }, 800)
             "menu" -> ui.postDelayed({ showSourceMenu(srcPill) }, 800)
             "settings" -> ui.postDelayed({ showSettingsSheet() }, 800)
-            "ocrtest" -> ui.postDelayed({ runOcrDemo() }, 800)
+            "ocrtest", "ocrfaint", "ocrauto" -> ui.postDelayed({ runOcrDemo(intent.getStringExtra("demo").orEmpty()) }, 800)
             "running" -> ui.postDelayed({
                 running = true; everStarted = true; refresh()
                 setPanel("Xin chào, đây là bản dịch thử.", "Hello, this is a test.")
-                showFallback()
             }, 800)
         }
     }
@@ -476,12 +490,22 @@ class WebTranslateActivity : Activity() {
      * Bài thử tự động (ci/smoke.sh, extra demo=ocrtest): nạp trang có chữ tiếng Anh cỡ lớn, đặt khung trùm lên chữ,
      * bật OCR và dịch thật; từng bước ghi vào nhật ký DG_OCR để máy chủ CI biết chuỗi chụp hình, đọc chữ, dịch có chạy.
      */
-    private fun runOcrDemo() {
-        Log.i(TAG, "demo: bat dau")
-        val html = "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
-            "color:#fff;font:bold 26px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+    private fun runOcrDemo(kind: String = "ocrtest") {
+        Log.i(TAG, "demo: bat dau $kind")
+        val html = when (kind) {
+            // chữ gần cùng màu với nền hoa văn, như phụ đề chìm trong hình video
+            "ocrfaint" -> "<html><body style='margin:0;background:repeating-linear-gradient(115deg,#59626b 0,#626b74 14px,#566069 28px)'>" +
+                "<div style='position:absolute;left:5%;top:24%;width:90%;color:#69727b;" +
+                "font:bold 28px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+            "ocrauto" -> "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
+                "color:#fff;font:bold 30px sans-serif;text-align:center'>今夜はどこへ行くの？ そばにいて。</div></body></html>"
+            else -> "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
+                "color:#fff;font:bold 26px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+        }
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
         p.lang = "en"
+        srcLang = "en"
+        autoLang = kind == "ocrauto"
         // Bài thử phải dịch thật bằng bộ dịch trên máy, bất kể cấu hình sẵn có (CI nạp cấu hình đầy đủ có bật Thuyết minh và AI giả).
         p.narrate = false
         p.engine = Prefs.ENGINE_LOCAL
@@ -529,12 +553,13 @@ class WebTranslateActivity : Activity() {
         fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f
     }
 
-    private fun langShort(): String = if (p.narrate) "Việt" else Prefs.langName(p.lang).removePrefix("Tiếng ")
+    private fun langShort(): String = if (p.narrate) "Việt" else Prefs.langName(srcLang).removePrefix("Tiếng ")
 
     private fun refresh() {
         langChip.text = when {
             p.narrate -> "🔊 Thuyết minh · Việt ▾"
             p.aiAuto -> "✦ Dịch · AI Tự động → Việt ▾"
+            autoLang -> "✦ Tự nhận · ${langShort()} → Việt ▾"
             else -> "🌐 ${langShort()} → Việt ▾"
         }
         if (running) {
@@ -570,23 +595,22 @@ class WebTranslateActivity : Activity() {
         origView.visibility = if (orig.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun showFallback() {
-        fallbackPill.visibility = View.VISIBLE
-        ui.removeCallbacks(hideFallback)
-        ui.postDelayed(hideFallback, 8000)
+    /** Hạ tiếng video trong trang khi đang đọc thuyết minh để nghe rõ giọng đọc; trả lại tiếng khi đọc xong. */
+    private fun duckVideo(on: Boolean) {
+        if (!::web.isInitialized || isDestroyed) return
+        try { web.evaluateJavascript("window.__dgDuck && window.__dgDuck($on)", null) } catch (_: Throwable) { }
     }
-
-    private val hideFallback = Runnable { fallbackPill.visibility = View.GONE }
 
     // ---------------- điều khiển dịch ----------------
 
-    private fun ocrLang() = if (p.narrate) "vi" else p.lang
+    private fun ocrLang() = if (p.narrate) "vi" else srcLang
 
     private fun engine(): Ocr {
         var o = ocr
         if (o == null || ocrFor != ocrLang()) {
-            o?.close()
+            o?.let { retireOcr(it) }
             o = Ocr(p, ocrLang())
+            Log.i(TAG, "tao bo doc chu: ${ocrLang()}")
             ocr = o
             ocrFor = ocrLang()
         }
@@ -595,8 +619,7 @@ class WebTranslateActivity : Activity() {
 
     private fun prepareTranslator(done: (Boolean) -> Unit) {
         translator?.close()
-        val t = TextTranslator(this, p, p.lang)
-        t.onFallback = { showFallback() }
+        val t = TextTranslator(this, p, srcLang)
         translator = t
         setPanel("Đang chuẩn bị bộ dịch...", "")
         // dựng sẵn bộ nhớ câu thoại ở luồng nền để lần dịch đầu không làm đứng màn hình
@@ -606,7 +629,8 @@ class WebTranslateActivity : Activity() {
         t.prepare { ok ->
             if (ok) done(true) else {
                 translator = null
-                setPanel("Không tải được mô hình dịch. Kiểm tra mạng rồi bấm lại.", "")
+                ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không tải được mô hình dịch ${Prefs.langName(srcLang)}. Kiểm tra mạng rồi bấm dịch lại.")
+                setPanel("Bấm nút dịch để bắt đầu", "")
                 done(false)
             }
         }
@@ -614,7 +638,7 @@ class WebTranslateActivity : Activity() {
 
     private fun start() {
         if (running) return
-        if (!p.narrate && !p.aiAuto && !sp.getBoolean("langAsked", false)) { pickLang(thenStart = true); return }
+        if (!p.narrate && !p.aiAuto && !autoLang && !sp.getBoolean("langAsked", false)) { pickLang(thenStart = true); return }
         if (!p.narrate && translator == null) { prepareTranslator { ok -> if (ok) beginRun() }; return }
         beginRun()
     }
@@ -623,19 +647,26 @@ class WebTranslateActivity : Activity() {
         running = true
         cloudRefresh.start()
         everStarted = true
-        lastProcessed = ""; lastShown = ""; lastCand = ""; miss = 0; lastThumb = null
+        lastProcessed = ""; lastShown = ""; lastCand = ""; miss = 0; lastThumb = null; latestSrc = ""
+        langAuto = SourceLangAuto(srcLang, if (source == "cc") 2 else 3)
         resetScanDiag()
         refresh()
         setPanel(if (source == "ocr") "Đang quét chữ trên video..." else "Đang chờ phụ đề của video...", "")
         applyHide()
-        if (source == "ocr") scheduleScan(200)
+        if (source == "ocr") {
+            scheduleScan(200)
+            ui.removeCallbacks(watchdog)
+            ui.postDelayed(watchdog, 15_000L)
+        }
     }
 
     private fun pause() {
         running = false
+        heldText = null
         cloudRefresh.stop()
         seq++
         ui.removeCallbacks(scanTask)
+        ui.removeCallbacks(watchdog)
         ui.removeCallbacks(pendingRun)
         speaker?.stop()
         refresh()
@@ -661,9 +692,13 @@ class WebTranslateActivity : Activity() {
     }
 
     private fun setLang(code: String) {
-        if (code == p.lang) return
+        autoLang = false
+        sp.edit().putBoolean("autoLang", false).apply()
+        if (code == srcLang) { refresh(); return }
+        switchingTo = null
         val was = running
         if (was) pause()
+        srcLang = code
         p.lang = code
         translator?.close(); translator = null
         refresh()
@@ -671,11 +706,52 @@ class WebTranslateActivity : Activity() {
         if (was) start()
     }
 
+    private fun setAutoLang() {
+        autoLang = true
+        sp.edit().putBoolean("autoLang", true).apply()
+        langAuto?.reset(srcLang)
+        refresh()
+        setPanel("Tự nhận ngôn ngữ trong video.", "")
+    }
+
+    /**
+     * Video đổi sang ngôn ngữ khác: nạp bộ dịch mới ở nền, xong mới thay nên câu đang dịch không bị đứng.
+     * Ngôn ngữ chỉ đổi trong màn này, không ghi đè cài đặt ngôn ngữ chung.
+     */
+    private fun autoSwitch(code: String) {
+        if (!autoLang || code == srcLang || code == "vi" || switchingTo == code || isDestroyed) return
+        switchingTo = code
+        val t2 = TextTranslator(this, p, code)
+        t2.prepare { ok ->
+            if (isDestroyed || switchingTo != code) { runCatching { t2.close() }; return@prepare }
+            switchingTo = null
+            if (!ok) {
+                heldText = null
+                runCatching { t2.close() }
+                langAuto?.reset(srcLang)
+                ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không tải được bộ dịch ${Prefs.langName(code)} khi tự nhận ngôn ngữ.")
+                return@prepare
+            }
+            val old = translator
+            translator = t2
+            srcLang = code
+            Log.i(TAG, "tu doi ngon ngu: $code")
+            langAuto?.reset(code)
+            old?.let { o -> ui.postDelayed({ runCatching { o.close() } }, 20_000L) }
+            ocr?.let { retireOcr(it) }
+            ocr = null
+            lastProcessed = ""; lastShown = ""; lastCand = ""; lastThumb = null; probeFails = 0
+            refresh()
+            heldText?.let { h -> heldText = null; if (running) process(h) }
+        }
+    }
+
     private fun pickLang(thenStart: Boolean = false) {
         val codes = Prefs.LANGS.map { it.first }.filter { it != "vi" }
-        Ui.pick(this, "Ngôn ngữ trong video", codes.map { Prefs.langLabel(it) }) { i ->
+        val labels = listOf("✦ Tự nhận ngôn ngữ (khuyên dùng)") + codes.map { Prefs.langLabel(it) }
+        Ui.pick(this, "Ngôn ngữ trong video", labels) { i ->
             sp.edit().putBoolean("langAsked", true).apply()
-            setLang(codes[i])
+            if (i == 0) setAutoLang() else setLang(codes[i - 1])
             if (thenStart) start()
         }
     }
@@ -703,31 +779,64 @@ class WebTranslateActivity : Activity() {
             if (VietsubGuard.isVietnamese(text)) {
                 setPanel(text, "")
                 speaker?.speak(text)
-            } else setPanel("Chưa nhận được phụ đề tiếng Việt rõ ràng. Kiểm tra nguồn CC hoặc chuyển OCR.", "")
+            } else {
+                ErrorLog.add(ErrorLog.AREA_OCR, "Thuyết minh: bỏ qua câu không phải tiếng Việt nhận từ ${if (source == "cc") "CC" else "OCR"}.")
+            }
             return
+        }
+        if (autoLang) {
+            val sw = langAuto?.observe(text)
+            if (sw != null) {
+                autoSwitch(sw)
+                // Đang nạp bộ dịch đúng ngôn ngữ: giữ câu này, dịch ngay khi bộ dịch mới sẵn sàng thay vì dịch sai bằng bộ dịch cũ.
+                if (switchingTo == sw) { heldText = text; return }
+            }
         }
         val t = translator
         if (t == null) { Log.i(TAG, "chua co bo dich"); return }
         val my = ++seq
+        latestSrc = text
         val t0 = System.currentTimeMillis()
         try {
             t.translateFull(text, null) { tr ->
-                val vi = tr.text
-                Log.i(TAG, "vi: $vi (${System.currentTimeMillis() - t0} ms)")
-                if (my == seq && running) {
+                Log.i(TAG, "vi: ${tr.text} (${System.currentTimeMillis() - t0} ms)")
+                // chữ OCR nháy qua lại giữa vài biến thể giống nhau: kết quả của biến thể cũ vẫn dùng được nếu còn giống câu mới nhất
+                val fresh = my == seq || OcrGuard.similarity(text, latestSrc) >= 0.85f
+                if (fresh && running && tr.usable) {
                     setPanel(tr.caption, if (p.showOrig) text else "")
-                    if (p.speak && !tr.uncertain) speaker?.speak(vi, false, tr.delivery)
+                    if (p.speak) speaker?.speak(tr.text, false, tr.delivery)
                 }
             }
         } catch (e: Throwable) {
             Log.e(TAG, "dich loi", e)
-            setPanel("Không dịch được: ${e.message ?: e.javaClass.simpleName}", "")
+            ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không dịch được: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
     // ---- nguồn OCR
 
     private val scanTask = Runnable { scan() }
+
+    /** Đóng bộ đọc chữ cũ: chờ nó đọc xong lần đang dở, vì đóng giữa chừng làm lần đọc đó không bao giờ trả kết quả. */
+    private fun retireOcr(o: Ocr) {
+        ui.postDelayed({ if (scanBusy && ocr !== o && !isDestroyed) retireOcr(o) else runCatching { o.close() } }, 3_000L)
+    }
+
+    /** Canh vòng quét: một lần đọc treo quá lâu thì bỏ, dựng lại bộ đọc chữ và quét tiếp. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running || source != "ocr" || isDestroyed) return
+            if (scanBusy && SystemClock.elapsedRealtime() - scanStartedAt > 45_000L) {
+                scanBusy = false
+                ErrorLog.add(ErrorLog.AREA_OCR, "Một lần quét chữ bị treo quá 45 giây, đã khởi động lại bộ đọc chữ.")
+                val o = ocr
+                ocr = null
+                o?.let { retireOcr(it) }
+                scheduleScan(300)
+            }
+            ui.postDelayed(this, 15_000L)
+        }
+    }
 
     private fun interval(): Long {
         val base = p.scanMs.toLong().coerceIn(100, 3000)
@@ -760,6 +869,7 @@ class WebTranslateActivity : Activity() {
         val r = captureRect() ?: run { scheduleScan(1000); return }
         val bmp = try { Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888) } catch (_: Throwable) { scheduleScan(2000); return }
         scanBusy = true
+        scanStartedAt = SystemClock.elapsedRealtime()
         val copy = {
             try {
                 PixelCopy.request(window, r, bmp, { res ->
@@ -768,7 +878,7 @@ class WebTranslateActivity : Activity() {
                         bmp.recycle(); scanBusy = false
                         copyFails++
                         Log.i(TAG, "pixelcopy loi $res (lan $copyFails)")
-                        if (copyFails >= 3 && !gotText) setPanel("Máy không chụp được khung hình video (mã $res). Thử nguồn CC trong menu A文.", "")
+                        if (copyFails >= 3 && !gotText) ErrorLog.add(ErrorLog.AREA_OCR, "Máy không chụp được khung hình video (mã $res). Thử nguồn CC trong menu A文.", res)
                         scheduleScan(1000)
                     } else { copyFails = 0; readBitmap(bmp) }
                 }, ui)
@@ -788,64 +898,147 @@ class WebTranslateActivity : Activity() {
 
     private fun readBitmap(bmp: Bitmap) {
         if (isDestroyed || !running) { bmp.recycle(); scanBusy = false; return }
-        val th = Ocr.thumb(bmp)
-        if (lastThumb != null && Ocr.same(th, lastThumb)) { bmp.recycle(); scanBusy = false; scheduleScan(); return }
-        val blank = isBlank(th)
-        engine().read(bmp,
-            { m ->
-                bmp.recycle(); scanBusy = false
-                failScans++
-                Log.i(TAG, "ocr loi '$m' (lan $failScans)")
-                // lần đọc lỗi thì chưa coi là đã đọc ảnh này: ảnh đứng yên vẫn được thử lại
-                if (m.isNotEmpty()) { setPanel(m, ""); scheduleScan(4000) }
-                else {
-                    if (failScans >= 3 && !gotText) setPanel("Bộ đọc chữ trên máy chưa chạy được. Đang thử lại…", "")
-                    scheduleScan(if (failScans >= 3) 2000 else interval())
-                }
-            },
-            { blocks ->
-                bmp.recycle(); scanBusy = false
-                failScans = 0
-                lastThumb = th
-                onOcr(blocks, blank)
-                scheduleScan()
-            })
+        val reader = engine()
+        val fine = Ocr.thumbFine(bmp)
+        // Khung đứng yên mới bỏ qua, và chỉ tới giới hạn: chữ mờ hiện lên gần như không đổi ảnh thu nhỏ nên vẫn phải đọc lại định kỳ.
+        val settled = lastCand == lastShown
+        val limit = if (reader.isCloud) 12 else if (lastShown.isEmpty()) 3 else 8
+        if (settled && skipRun < limit && Ocr.sameStrict(fine, lastThumb, 6)) {
+            skipRun++; bmp.recycle(); scanBusy = false; scheduleScan(); return
+        }
+        skipRun = 0
+        val blank = isBlank(fine)
+        val now = SystemClock.elapsedRealtime()
+        val faint = !reader.isCloud && !blank && (now - faintAt >= 1200L || now - faintHitAt < 10_000L)
+        if (faint) faintAt = now
+        val probeCopy = if (autoLang && !p.narrate && !reader.isCloud && !blank && !probing && switchingTo == null && probeFails < 3 && junkScans >= 3 &&
+            now - probeAt > 6_000L) {
+            try { bmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+        } else null
+        val onFail = { m: String ->
+            bmp.recycle(); probeCopy?.recycle(); scanBusy = false
+            failScans++
+            Log.i(TAG, "ocr loi '$m' (lan $failScans)")
+            // lần đọc lỗi thì chưa coi là đã đọc ảnh này: ảnh đứng yên vẫn được thử lại
+            if (m.isNotEmpty()) { ErrorLog.add(ErrorLog.AREA_OCR, m); scheduleScan(4000) }
+            else {
+                if (failScans >= 3 && !gotText) ErrorLog.add(ErrorLog.AREA_OCR, "Bộ đọc chữ trên máy chưa chạy được, đang thử lại.")
+                scheduleScan(if (failScans >= 3) 2000 else interval())
+            }
+        }
+        val onOk = { blocks: List<Blk> ->
+            bmp.recycle(); scanBusy = false
+            failScans = 0
+            lastThumb = fine
+            if (faint && reader.lastUsedFaint) {
+                faintHitAt = SystemClock.elapsedRealtime()
+                Log.i(TAG, "ocr chu mo: doc duoc bang anh tang tuong phan")
+            }
+            val found = onOcr(blocks, blank)
+            if (found) { junkScans = 0; probeFails = 0; probeCopy?.recycle() }
+            else { junkScans++; if (probeCopy != null) startProbe(probeCopy) }
+            scheduleScan()
+        }
+        if (faint) reader.readFaint(bmp, onFail, onOk) else reader.read(bmp, onFail, onOk)
     }
+
+    /**
+     * Không đọc ra chữ nào dù khung có hình: có thể video dùng chữ viết khác với bộ đọc đang chọn (đang chọn Latin mà video chữ Nhật...).
+     * Thử lần lượt các bộ đọc chữ khác trên cùng khung hình; bộ nào ra chữ thật thì đổi sang ngôn ngữ đó.
+     */
+    private fun startProbe(frame: Bitmap) {
+        probing = true
+        probeAt = SystemClock.elapsedRealtime()
+        val candidates = listOf("en", "ja", "ko", "zh").filter { it != ocrLang() }
+        fun stop(found: Boolean) {
+            runCatching { frame.recycle() }
+            probing = false
+            if (found) probeFails = 0 else probeFails++
+        }
+        fun next(i: Int) {
+            if (i >= candidates.size || !running || isDestroyed) { stop(false); return }
+            val c = candidates[i]
+            val copy = try { frame.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+            if (copy == null) { stop(false); return }
+            val o = Ocr(p, c)
+            o.readFaint(copy, { o.close(); next(i + 1) }) { blocks ->
+                o.close()
+                val text = goodText(blocks)
+                val lang = probeLang(c, text)
+                if (lang != null && running) {
+                    stop(true)
+                    Log.i(TAG, "tu doan ngon ngu: $lang")
+                    autoSwitch(lang)
+                    // đã có sẵn câu vừa đọc: dịch ngay khi bộ dịch mới sẵn sàng, khỏi đợi vòng quét kế tiếp
+                    if (switchingTo == lang) heldText = text
+                } else next(i + 1)
+            }
+        }
+        next(0)
+    }
+
+    /** Ngôn ngữ của [text] đọc bằng bộ đọc chữ [recognizer], hoặc null nếu không đủ chắc là chữ thật đúng loại chữ đó. */
+    private fun probeLang(recognizer: String, text: String): String? {
+        if (OcrGuard.letterCount(text) < 3) return null
+        val g = LangDetect.guess(text)
+        val want = LangDetect.scriptOfLang(recognizer)
+        if (recognizer == "en") return if (g != null && LangDetect.scriptOfLang(g.lang) == 'L' && g.lang != "vi") g.lang else if (g == null && OcrGuard.letterCount(text) >= 8) "en" else null
+        if (g == null) return null
+        val han = setOf("ja", "zh")
+        return if (LangDetect.scriptOfLang(g.lang) == want || (recognizer in han && g.lang in han)) g.lang else null
+    }
+
+    /** Ghép chữ của các khối đọc được thành một dòng, bỏ khối rác. */
+    private fun goodText(blocks: List<Blk>): String = blocks.mapNotNull { b ->
+        val c = OcrGuard.clean(b.text).replace('\n', ' ').trim()
+        if (OcrGuard.check(c, b.conf).ok) c else null
+    }.joinToString(" ")
 
     /** Ảnh thu nhỏ gần như một màu (đen hoặc trống): không có chữ cũng không có hình. */
     private fun isBlank(th: IntArray): Boolean {
         var lo = 255; var hi = 0
         for (v in th) { if (v < lo) lo = v; if (v > hi) hi = v }
-        return hi - lo < 10
+        return hi - lo < 4
     }
 
     private fun resetScanDiag() { gotText = false; emptyScans = 0; blankScans = 0; failScans = 0; copyFails = 0 }
 
-    private fun onOcr(blocks: List<Blk>, blank: Boolean = false) {
-        if (!running) return
-        val text = blocks.joinToString(" ") { it.text.replace(Regex("\\s+"), " ").trim() }.trim()
+    /** Xử lý kết quả một lần đọc. Trả về true nếu thấy chữ thật trong khung. */
+    private fun onOcr(blocks: List<Blk>, blank: Boolean = false): Boolean {
+        if (!running) return false
+        val text = goodText(blocks)
         if (text.length < 2 || text.none { it.isLetterOrDigit() }) {
             miss++
             emptyScans++
+            if (emptyScans % 10 == 1) Log.i(TAG, "ocr khong ra chu (lan $emptyScans, bo doc ${ocrLang()}, ${blocks.size} khoi: ${blocks.firstOrNull()?.let { "'${it.text.take(30)}' conf=${it.conf}" } ?: "-"})")
             if (blank) blankScans++ else blankScans = 0
             if (miss >= 3 && lastShown.isNotEmpty()) {
                 lastShown = ""; lastCand = ""; lastProcessed = ""
                 setPanel("Đang quét chữ trên video...", "")
             }
             if (!gotText) {
-                if (blankScans >= 6) setPanel("Khung đang trống hoặc đen: video có thể được bảo vệ bản quyền hay chạy ở lớp riêng nên app không chụp được hình. Thử nguồn CC (menu A文), hoặc kéo khung trúng dòng chữ.", "")
-                else if (emptyScans >= 8) setPanel("Chưa thấy chữ trong khung. Bật phụ đề của video rồi bấm Chọn khung để kéo khung trùm đúng dòng chữ.", "")
+                if (blankScans == 6) ErrorLog.add(ErrorLog.AREA_OCR, "Khung đang trống hoặc đen: video có thể được bảo vệ bản quyền hay chạy ở lớp riêng nên app không chụp được hình. Thử nguồn CC (menu A文), hoặc kéo khung trúng dòng chữ.")
+                else if (emptyScans == 12) ErrorLog.add(ErrorLog.AREA_OCR, "Chưa thấy chữ trong khung. Bật phụ đề của video rồi bấm Chọn khung để kéo khung trùm đúng dòng chữ.")
             }
-            return
+            return false
         }
         Log.i(TAG, "ocr doc duoc: $text")
         gotText = true; emptyScans = 0; blankScans = 0
         miss = 0
-        if (p.slow && text != lastCand) { lastCand = text; return } // "Kỹ": chờ chữ ổn định qua hai lần đọc liên tiếp
+        // "Kỹ": chờ chữ ổn định qua hai lần đọc liên tiếp; hai lần đọc chỉ lệch vài ký tự do nhiễu vẫn coi là một
+        if (p.slow && !sameLine(text, lastCand)) { lastCand = text; return true }
         lastCand = text
-        if (text == lastShown) return
+        if (sameLine(text, lastShown)) return true
         lastShown = text
         process(text)
+        return true
+    }
+
+    /** Hai lần đọc cùng một dòng chữ (khác nhau tối đa vài ký tự do nhiễu hình). Câu ngắn phải giống hệt. */
+    private fun sameLine(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (a.isEmpty() || b.isEmpty()) return false
+        return minOf(OcrGuard.key(a).length, OcrGuard.key(b).length) >= 8 && OcrGuard.similarity(a, b) >= 0.9f
     }
 
     // ---------------- khung chọn vùng ----------------
@@ -950,7 +1143,7 @@ class WebTranslateActivity : Activity() {
                 box.removeAllViews()
                 box.addView(Ui.tv(a, "Cài đặt dịch video", 18f, Ui.TEXT, true))
                 box.addView(Ui.tv(a, "Ngôn ngữ trong video", 15f, Ui.TEXT, true), Ui.lpm(a, 14, 0))
-                box.addView(Ui.button(a, if (p.narrate) "Thuyết minh (tiếng Việt)" else Prefs.langLabel(p.lang) + "  ›") {
+                box.addView(Ui.button(a, if (p.narrate) "Thuyết minh (tiếng Việt)" else if (autoLang) "✦ Tự nhận · " + langShort() + "  ›" else Prefs.langLabel(srcLang) + "  ›") {
                     dlg.dismiss(); pickLang()
                 }, Ui.lpm(a, 6, 0))
                 box.addView(Ui.tv(a, "Cách đọc chữ trên hình", 15f, Ui.TEXT, true), Ui.lpm(a, 14, 0))

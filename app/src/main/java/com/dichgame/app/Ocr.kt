@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -15,6 +16,8 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -96,26 +99,50 @@ class Ocr(private val p: Prefs, private val lang: String) {
         if (!bmp.isRecycled) runCatching { bmp.recycle() }
     }
 
-    fun read(bmp: Bitmap, fail: (String) -> Unit, ok: (List<Blk>) -> Unit) {
+    private fun mapBlocks(r: Text): List<Blk> = r.textBlocks.map { block ->
+        val quad = block.cornerPoints?.takeIf { it.size == 4 }?.flatMap { listOf(it.x.toFloat(), it.y.toFloat()) }?.toFloatArray()
+        Blk(block.text, block.boundingBox, confOf(block), quad, block.lines.size.coerceAtLeast(1))
+    }
+
+    private fun processLocal(l: TextRecognizer, b: Bitmap, onOk: (List<Blk>) -> Unit, onFail: () -> Unit) {
+        try {
+            l.process(InputImage.fromBitmap(b, 0)).addOnSuccessListener { onOk(mapBlocks(it)) }.addOnFailureListener { onFail() }
+        } catch (e: Exception) {
+            onFail()
+        }
+    }
+
+    @Volatile private var enhanceExec: ExecutorService? = null
+
+    /** true nếu lần đọc gần nhất chỉ ra chữ nhờ ảnh đã làm rõ (chữ mờ): nên tiếp tục dùng cách đọc đó cho các khung kế tiếp. */
+    @Volatile var lastUsedFaint = false
+        private set
+
+    private fun enhancer(): ExecutorService = enhanceExec ?: synchronized(this) {
+        enhanceExec ?: Executors.newSingleThreadExecutor { r -> Thread(r, "DichGame-OCR-enhance").apply { isDaemon = true } }.also { enhanceExec = it }
+    }
+
+    /** Có ít nhất một khối trông như chữ thật (không phải rác do hạt ảnh, hoa văn). [strict]: dùng cho ảnh đã khuếch đại, đòi chặt hơn. */
+    private fun hasText(blocks: List<Blk>, strict: Boolean): Boolean = blocks.any { b ->
+        val c = OcrGuard.clean(b.text).replace('\n', ' ')
+        OcrGuard.check(c, b.conf, if (strict) 0.5f else 0.35f).ok && (!strict || OcrGuard.letterCount(c) >= 3)
+    }
+
+    fun read(bmp: Bitmap, fail: (String) -> Unit, ok: (List<Blk>) -> Unit) = readImpl(bmp, false, fail, ok)
+
+    /**
+     * Như [read] nhưng nếu lần đọc thường không ra chữ thì đọc lại trên ảnh đã tăng tương phản cục bộ (rồi bản đảo sáng tối)
+     * để bắt chữ mờ, chữ chìm trong hình video. Khung bao trả về luôn theo tọa độ của ảnh gốc.
+     */
+    fun readFaint(bmp: Bitmap, fail: (String) -> Unit, ok: (List<Blk>) -> Unit) = readImpl(bmp, true, fail, ok)
+
+    private fun readImpl(bmp: Bitmap, enhance: Boolean, fail: (String) -> Unit, ok: (List<Blk>) -> Unit) {
         val l = local
         if (l != null) {
-            try {
-                l.process(InputImage.fromBitmap(bmp, 0))
-                    .addOnSuccessListener { r ->
-                        recycleInput(bmp)
-                        ok(r.textBlocks.map { block ->
-                            val quad = block.cornerPoints?.takeIf { it.size == 4 }?.flatMap { listOf(it.x.toFloat(), it.y.toFloat()) }?.toFloatArray()
-                            Blk(block.text, block.boundingBox, confOf(block), quad, block.lines.size.coerceAtLeast(1))
-                        })
-                    }
-                    .addOnFailureListener {
-                        recycleInput(bmp)
-                        fail("")
-                    }
-            } catch (e: Exception) {
-                recycleInput(bmp)
-                fail("")
-            }
+            processLocal(l, bmp, { first ->
+                if (!enhance || (hasText(first, false) && meanConf(first) >= CONF_GOOD)) { if (enhance) lastUsedFaint = false; recycleInput(bmp); ok(first) }
+                else enhancedPasses(l, bmp, first, ok)
+            }, { recycleInput(bmp); fail("") })
             return
         }
         if (p.geminiKeys().isEmpty()) {
@@ -142,9 +169,81 @@ class Ocr(private val p: Prefs, private val lang: String) {
         }
     }
 
+    /** Độ tin cậy trung bình (theo độ dài chữ) của các khối trông như chữ thật; 0 nếu không có khối nào. */
+    private fun meanConf(blocks: List<Blk>): Float {
+        var sum = 0f
+        var w = 0
+        for (b in blocks) {
+            val c = OcrGuard.clean(b.text).replace('\n', ' ')
+            if (!OcrGuard.check(c, b.conf).ok) continue
+            val n = c.length.coerceAtLeast(1)
+            sum += b.conf * n
+            w += n
+        }
+        return if (w == 0) 0f else sum / w
+    }
+
+    /**
+     * Đọc lại trên ảnh đã làm rõ khi lần đọc thường không ra chữ hoặc chưa chắc chữ (dễ nhầm "me" thành "ne"),
+     * rồi giữ kết quả có độ tin cậy cao hơn. Bản đảo sáng tối chỉ thử khi vẫn chưa đủ chắc.
+     */
+    private fun enhancedPasses(l: TextRecognizer, bmp: Bitmap, first: List<Blk>, ok: (List<Blk>) -> Unit) {
+        var best: List<Blk>? = null
+        var bestConf = if (hasText(first, false)) meanConf(first) else -1f
+        fun finish() { lastUsedFaint = best != null; recycleInput(bmp); val r = best ?: first; main.post { ok(r) } }
+        fun pass(invert: Boolean, next: (() -> Unit)?) {
+            val e = try { enhanceBitmap(bmp, invert) } catch (_: Throwable) { null }
+            if (e == null) { finish(); return }
+            processLocal(l, e.first, { r ->
+                runCatching { e.first.recycle() }
+                val back = unscale(r, e.second)
+                if (hasText(back, true)) {
+                    val c = meanConf(back)
+                    if (c > bestConf + 0.03f) { best = back; bestConf = c }
+                }
+                if (bestConf >= CONF_GOOD || next == null) finish() else enhancer().execute(next)
+            }, { runCatching { e.first.recycle() }; finish() })
+        }
+        try {
+            enhancer().execute { pass(false) { pass(true, null) } }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            finish()
+        }
+    }
+
+    /** Ảnh đã làm rõ chữ và hệ số phóng to đã dùng (ảnh thấp được phóng đôi để nét chữ mảnh đủ lớn). */
+    private fun enhanceBitmap(src: Bitmap, invert: Boolean): Pair<Bitmap, Int> {
+        val scale = if (src.height < 140) 2 else 1
+        val base = if (scale > 1) Bitmap.createScaledBitmap(src, src.width * scale, src.height * scale, true) else src
+        val w = base.width
+        val h = base.height
+        val px = IntArray(w * h)
+        base.getPixels(px, 0, w, 0, 0, w, h)
+        if (base !== src) base.recycle()
+        val y = OcrEnhance.localContrast(OcrEnhance.luma(px), w, h, (h / 6).coerceIn(8, 40), invert)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(OcrEnhance.toArgb(y), 0, w, 0, 0, w, h)
+        return out to scale
+    }
+
+    private fun unscale(blocks: List<Blk>, scale: Int): List<Blk> {
+        if (scale == 1) return blocks
+        return blocks.map { b ->
+            val r = b.box
+            Blk(
+                b.text,
+                r?.let { Rect(it.left / scale, it.top / scale, it.right / scale, it.bottom / scale) },
+                b.conf,
+                b.corners?.let { c -> FloatArray(c.size) { c[it] / scale } },
+                b.lineCount,
+            )
+        }
+    }
+
     fun close() {
         local?.close()
         if (isCloud) io.shutdown()
+        enhanceExec?.shutdown()
     }
 
     private fun cloudRead(bmp: Bitmap, prefs: Prefs, model: String): List<Blk> {
@@ -180,9 +279,7 @@ class Ocr(private val p: Prefs, private val lang: String) {
                 body, mapOf("x-goog-api-key" to key)
             )
         }
-        val txt = JSONObject(r).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-            .getJSONArray("parts").getJSONObject(0).getString("text")
-        return parse(txt, bmp.width, bmp.height)
+        return parse(AiRetry.geminiText(r), bmp.width, bmp.height)
     }
 
     private fun parse(raw: String, w: Int, h: Int): List<Blk> {
@@ -224,6 +321,9 @@ class Ocr(private val p: Prefs, private val lang: String) {
     } catch (_: Throwable) { 1f }
 
     companion object {
+        /** Độ tin cậy từ mức này trở lên thì khỏi đọc lại trên ảnh làm rõ. */
+        private const val CONF_GOOD = 0.9f
+
         /**
          * Ảnh thu nhỏ 64x32 (độ sáng) để quyết định có bỏ qua một lần đọc chữ hay không. Đủ mịn để một chữ mới hiện lên
          * làm ít nhất một ô đổi rõ rệt: dùng với [sameStrict], thà đọc thừa còn hơn bỏ sót câu thoại.

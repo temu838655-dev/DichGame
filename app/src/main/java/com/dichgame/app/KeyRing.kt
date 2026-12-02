@@ -22,10 +22,11 @@ object KeyRing {
     private val current = HashMap<String, String>()
     /** Provider/model-wide billing cap shared by every key in the same scope. */
     private val billingUntil = HashMap<String, Long>()
-    /** Keys leased to in-flight requests, independently per provider/model scope. */
-    private val inFlight = HashMap<String, MutableSet<String>>()
 
     private fun id(key: String, scope: String) = scope + "|" + key
+
+    /** Dạng che của khóa để ghi vào nhật ký: chỉ giữ vài ký tự cuối. */
+    fun mask(key: String): String = if (key.length <= 8) "…" else "…" + key.takeLast(4)
 
     enum class State { OK, QUOTA, BAD }
 
@@ -43,37 +44,10 @@ object KeyRing {
     }
 
     /**
-     * Atomically reserve one usable key for a request. The reservation prevents concurrent
-     * callers in the same provider/model scope from selecting the same key.
+     * Khóa dùng cho lần gọi này, hoặc null nếu mọi khóa đang hết lượt hay sai. Dùng đúng khóa đang chạy tốt cho tới khi nó hết lượt
+     * hoặc sai, rồi mới sang khóa kế tiếp theo thứ tự người dùng nhập (vòng lại đầu danh sách). Nhiều câu cùng lúc dùng chung một khóa,
+     * không khóa nào bị "giữ chỗ" nên không bao giờ có lỗi giả "khóa đang bận".
      */
-    @Synchronized fun acquire(keys: List<String>, scope: String, now: Long = System.currentTimeMillis()): String? {
-        if (keys.isEmpty()) return null
-        val busy = inFlight[scope] ?: emptySet<String>()
-        val start = current[scope]?.let { keys.indexOf(it) }?.takeIf { it >= 0 } ?: 0
-        for (i in keys.indices) {
-            val key = keys[(start + i) % keys.size]
-            if (key !in busy && status(key, scope, now).state == State.OK) {
-                inFlight.getOrPut(scope) { HashSet() }.add(key)
-                return key
-            }
-        }
-        return null
-    }
-
-    /** Release a request reservation; safe to call from every success and failure path. */
-    @Synchronized fun release(key: String, scope: String) {
-        val busy = inFlight[scope] ?: return
-        busy.remove(key)
-        if (busy.isEmpty()) inFlight.remove(scope)
-    }
-
-    /** True when usable keys exist but are currently leased by other requests. */
-    @Synchronized fun hasInFlight(keys: List<String>, scope: String, now: Long = System.currentTimeMillis()): Boolean {
-        val busy = inFlight[scope] ?: return false
-        return keys.any { it in busy && status(it, scope, now).state == State.OK }
-    }
-
-    /** Khóa dùng được cho lần gọi này, hoặc null nếu mọi khóa đang hết lượt hay sai. Khóa vừa chạy tốt được thử trước. */
     @Synchronized fun pick(keys: List<String>, scope: String, now: Long = System.currentTimeMillis()): String? {
         if (keys.isEmpty()) return null
         val start = current[scope]?.let { keys.indexOf(it) }?.takeIf { it >= 0 } ?: 0
@@ -117,7 +91,7 @@ object KeyRing {
         until.keys.removeAll { it.endsWith("|$key") }
     }
 
-    @Synchronized fun reset() { until.clear(); bad.clear(); current.clear(); inFlight.clear(); billingUntil.clear() }
+    @Synchronized fun reset() { until.clear(); bad.clear(); current.clear(); billingUntil.clear() }
 
     /**
      * Mọi khóa đều đang nghỉ: còn bao lâu nữa khóa sớm nhất dùng lại được (mili giây). 0 nếu có khóa dùng được ngay;
@@ -160,13 +134,23 @@ object KeyRing {
     /** Phản hồi lỗi 429 nói hạn mức theo ngày (GenerateRequestsPerDay...). */
     fun isDailyQuota(body: String): Boolean = body.contains("PerDay", ignoreCase = true) || body.contains("per day", ignoreCase = true)
 
-    /** Lỗi cho biết chính khóa này không dùng được (sai, hết hạn, bị thu hồi). 403 khác (ví dụ model chưa mở cho khóa) thì không tính. */
+    private val BAD_KEY_MARKERS = listOf(
+        "api_key_invalid", "api key not valid", "api key expired", "api key was reported as leaked", "reported as leaked", "api key is invalid",
+        "api_key_service_blocked", "api_key_http_referrer_blocked", "api_key_ip_address_blocked", "api_key_android_app_blocked", "api_key_ios_app_blocked",
+        "service_disabled", "has not been used in project", "is disabled", "consumer_suspended", "has been suspended", "billing_disabled",
+        "project has been denied access", "api key not found", "api_key_not_found",
+    )
+
+    /**
+     * Lỗi cho biết chính khóa (hoặc dự án của khóa) này không dùng được: sai, hết hạn, bị thu hồi, bị chặn, dự án chưa bật API hay bị
+     * khóa. Gặp lỗi này thì phải sang khóa khác ngay. 403 khác (ví dụ model chưa mở cho khóa) thì không tính.
+     */
     fun isBadKey(code: Int, body: String): Boolean {
         if (code == 401) return true
         if (code != 400 && code != 403) return false
         val b = body.lowercase()
-        return b.contains("api_key_invalid") || b.contains("api key not valid") || b.contains("api key expired") ||
-            b.contains("api key was reported as leaked") || b.contains("reported as leaked") || b.contains("api key is invalid")
+        if (code == 403 && b.contains("model") && b.contains("not enabled") && !b.contains("service_disabled")) return false
+        return BAD_KEY_MARKERS.any { b.contains(it) }
     }
 
     /** Mốc 0 giờ sáng kế tiếp theo giờ Thái Bình Dương (Gemini hồi hạn mức theo ngày vào lúc đó), thêm một phút cho chắc. */

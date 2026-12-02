@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Chỉ chạy một phần (để trống = chạy đủ; cachdich = trang Cách dịch; caidat = 4 trang Cài đặt; kho = Kho game và Bộ nhớ dịch)"
+        description: "Chỉ chạy một phần (để trống = chạy đủ; cachdich = trang Cách dịch; caidat = 4 trang Cài đặt; kho = Kho game và Bộ nhớ dịch; ocr = dịch video web: chữ thường, chữ mờ, tự nhận ngôn ngữ)"
         required: false
         default: ""
   push:
@@ -115,7 +115,7 @@ jobs:
             echo "Giọng offline lỗi:"; cat shots/selftest.txt; exit 1
           fi
           if [ -s shots/ocr-fail.txt ]; then
-            echo "Dịch video web bằng OCR lỗi:"; cat shots/ocr-fail.txt; cat shots/ocr-web.txt; echo ---; cat shots/ocr-web-full.txt; exit 1
+            echo "Dịch video web bằng OCR lỗi:"; cat shots/ocr-fail.txt; cat shots/ocr-web.txt; echo --- faint; cat shots/ocr-faint.txt 2>/dev/null; echo --- auto; cat shots/ocr-auto.txt 2>/dev/null; echo ---; cat shots/ocr-web-full.txt; exit 1
           fi
           if [ -s shots/live-fail.txt ]; then
             echo "Dịch phụ đề trong màn chơi lỗi:"; cat shots/live-fail.txt; cat shots/live.txt; exit 1

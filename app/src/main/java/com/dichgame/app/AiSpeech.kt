@@ -4,9 +4,6 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Âm thanh thô 16 bit. */
-class Pcm(val data: ByteArray, val rate: Int, val channels: Int)
-
 /**
  * Giọng đọc AI Gemini qua generateContent — endpoint và JSON theo tài liệu Gemini TTS.
  * Hàm chặn luồng, chỉ gọi từ luồng nền.
