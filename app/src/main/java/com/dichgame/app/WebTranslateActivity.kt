@@ -477,7 +477,7 @@ class WebTranslateActivity : Activity() {
             "adjust" -> ui.postDelayed({ enterAdjust() }, 800)
             "menu" -> ui.postDelayed({ showSourceMenu(srcPill) }, 800)
             "settings" -> ui.postDelayed({ showSettingsSheet() }, 800)
-            "ocrtest" -> ui.postDelayed({ runOcrDemo() }, 800)
+            "ocrtest", "ocrfaint", "ocrauto" -> ui.postDelayed({ runOcrDemo(intent.getStringExtra("demo").orEmpty()) }, 800)
             "running" -> ui.postDelayed({
                 running = true; everStarted = true; refresh()
                 setPanel("Xin chào, đây là bản dịch thử.", "Hello, this is a test.")
@@ -489,14 +489,22 @@ class WebTranslateActivity : Activity() {
      * Bài thử tự động (ci/smoke.sh, extra demo=ocrtest): nạp trang có chữ tiếng Anh cỡ lớn, đặt khung trùm lên chữ,
      * bật OCR và dịch thật; từng bước ghi vào nhật ký DG_OCR để máy chủ CI biết chuỗi chụp hình, đọc chữ, dịch có chạy.
      */
-    private fun runOcrDemo() {
-        Log.i(TAG, "demo: bat dau")
-        val html = "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
-            "color:#fff;font:bold 26px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+    private fun runOcrDemo(kind: String = "ocrtest") {
+        Log.i(TAG, "demo: bat dau $kind")
+        val html = when (kind) {
+            // chữ gần cùng màu với nền hoa văn, như phụ đề chìm trong hình video
+            "ocrfaint" -> "<html><body style='margin:0;background:repeating-linear-gradient(115deg,#59626b 0,#626b74 14px,#566069 28px)'>" +
+                "<div style='position:absolute;left:5%;top:24%;width:90%;color:#6c757e;" +
+                "font:bold 28px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+            "ocrauto" -> "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
+                "color:#fff;font:bold 30px sans-serif;text-align:center'>今夜はどこへ行くの？ そばにいて。</div></body></html>"
+            else -> "<html><body style='margin:0;background:#202830'><div style='position:absolute;left:5%;top:24%;width:90%;" +
+                "color:#fff;font:bold 26px sans-serif;text-align:center'>Where are you going tonight? Stay close to me.</div></body></html>"
+        }
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
         p.lang = "en"
         srcLang = "en"
-        autoLang = false
+        autoLang = kind == "ocrauto"
         // Bài thử phải dịch thật bằng bộ dịch trên máy, bất kể cấu hình sẵn có (CI nạp cấu hình đầy đủ có bật Thuyết minh và AI giả).
         p.narrate = false
         p.engine = Prefs.ENGINE_LOCAL
@@ -720,6 +728,7 @@ class WebTranslateActivity : Activity() {
             val old = translator
             translator = t2
             srcLang = code
+            Log.i(TAG, "tu doi ngon ngu: $code")
             langAuto?.reset(code)
             old?.let { o -> ui.postDelayed({ runCatching { o.close() } }, 20_000L) }
             ocr?.let { o -> ui.postDelayed({ runCatching { o.close() } }, 3_000L) }
@@ -892,7 +901,10 @@ class WebTranslateActivity : Activity() {
             bmp.recycle(); scanBusy = false
             failScans = 0
             lastThumb = fine
-            if (faint && reader.lastUsedFaint) faintHitAt = SystemClock.elapsedRealtime()
+            if (faint && reader.lastUsedFaint) {
+                faintHitAt = SystemClock.elapsedRealtime()
+                Log.i(TAG, "ocr chu mo: doc duoc bang anh tang tuong phan")
+            }
             val found = onOcr(blocks, blank)
             if (found) { junkScans = 0; probeFails = 0; probeCopy?.recycle() }
             else { junkScans++; if (probeCopy != null) startProbe(probeCopy) }

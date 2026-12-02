@@ -311,6 +311,36 @@ grep -q "DG_OCR.*ocr doc duoc" "$OUT/ocr-web.txt" || echo "OCR video web không 
 grep -q "DG_OCR.*vi: " "$OUT/ocr-web.txt" || echo "Dịch video web bằng OCR không ra bản dịch" >> "$OUT/ocr-fail.txt"
 adb shell am force-stop "$PKG"
 
+# Chữ mờ chìm trong hình (gần cùng màu nền hoa văn): phải đọc được nhờ ảnh tăng tương phản
+adb shell am force-stop "$PKG"
+adb logcat -c
+adb shell am start -W -n "$PKG/.WebTranslateActivity" --es demo ocrfaint >/dev/null 2>&1
+for i in $(seq 1 60); do
+  sleep 5
+  adb logcat -d -s DG_OCR:I > "$OUT/ocr-faint.txt" 2>&1
+  grep -q "DG_OCR.*vi: " "$OUT/ocr-faint.txt" && break
+done
+shot web-ocrfaint
+cat "$OUT/ocr-faint.txt"
+grep -q "DG_OCR.*ocr doc duoc" "$OUT/ocr-faint.txt" || echo "OCR video web không đọc được chữ mờ chìm trong hình" >> "$OUT/ocr-fail.txt"
+grep -q "DG_OCR.*vi: " "$OUT/ocr-faint.txt" || echo "Dịch chữ mờ trong video web không ra bản dịch" >> "$OUT/ocr-fail.txt"
+adb shell am force-stop "$PKG"
+
+# Tự nhận ngôn ngữ: video chữ Nhật khi đang đặt chữ Latin phải tự chuyển sang tiếng Nhật
+adb logcat -c
+adb shell am start -W -n "$PKG/.WebTranslateActivity" --es demo ocrauto >/dev/null 2>&1
+for i in $(seq 1 60); do
+  sleep 5
+  adb logcat -d -s DG_OCR:I > "$OUT/ocr-auto.txt" 2>&1
+  grep -q "DG_OCR.*tu doi ngon ngu: ja" "$OUT/ocr-auto.txt" && break
+done
+sleep 8
+adb logcat -d -s DG_OCR:I > "$OUT/ocr-auto.txt" 2>&1
+shot web-ocrauto
+cat "$OUT/ocr-auto.txt"
+grep -q "DG_OCR.*tu doi ngon ngu: ja" "$OUT/ocr-auto.txt" || echo "Tự nhận ngôn ngữ: video chữ Nhật không được nhận ra" >> "$OUT/ocr-fail.txt"
+adb shell am force-stop "$PKG"
+
 # Dịch phụ đề trong màn chơi (không cần ghi màn hình): SurfaceView vẽ sẵn phụ đề -> PixelCopy -> OCR -> dịch -> hiện (nhật ký DG_LIVE)
 adb logcat -c
 adb shell am start -W -n "$PKG/.LiveDemoActivity" >/dev/null 2>&1
