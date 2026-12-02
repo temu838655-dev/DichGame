@@ -204,6 +204,7 @@ class WebTranslateActivity : Activity() {
     private var lastProcessed = ""
     private var pendingText: String? = null
     private var scanBusy = false
+    private var scanStartedAt = 0L
     private var lastThumb: IntArray? = null
     private var lastCand = ""
     private var lastShown = ""
@@ -607,7 +608,7 @@ class WebTranslateActivity : Activity() {
     private fun engine(): Ocr {
         var o = ocr
         if (o == null || ocrFor != ocrLang()) {
-            o?.close()
+            o?.let { retireOcr(it) }
             o = Ocr(p, ocrLang())
             Log.i(TAG, "tao bo doc chu: ${ocrLang()}")
             ocr = o
@@ -652,7 +653,11 @@ class WebTranslateActivity : Activity() {
         refresh()
         setPanel(if (source == "ocr") "Đang quét chữ trên video..." else "Đang chờ phụ đề của video...", "")
         applyHide()
-        if (source == "ocr") scheduleScan(200)
+        if (source == "ocr") {
+            scheduleScan(200)
+            ui.removeCallbacks(watchdog)
+            ui.postDelayed(watchdog, 15_000L)
+        }
     }
 
     private fun pause() {
@@ -661,6 +666,7 @@ class WebTranslateActivity : Activity() {
         cloudRefresh.stop()
         seq++
         ui.removeCallbacks(scanTask)
+        ui.removeCallbacks(watchdog)
         ui.removeCallbacks(pendingRun)
         speaker?.stop()
         refresh()
@@ -732,7 +738,7 @@ class WebTranslateActivity : Activity() {
             Log.i(TAG, "tu doi ngon ngu: $code")
             langAuto?.reset(code)
             old?.let { o -> ui.postDelayed({ runCatching { o.close() } }, 20_000L) }
-            ocr?.let { o -> ui.postDelayed({ runCatching { o.close() } }, 3_000L) }
+            ocr?.let { retireOcr(it) }
             ocr = null
             lastProcessed = ""; lastShown = ""; lastCand = ""; lastThumb = null; probeFails = 0
             refresh()
@@ -811,6 +817,27 @@ class WebTranslateActivity : Activity() {
 
     private val scanTask = Runnable { scan() }
 
+    /** Đóng bộ đọc chữ cũ: chờ nó đọc xong lần đang dở, vì đóng giữa chừng làm lần đọc đó không bao giờ trả kết quả. */
+    private fun retireOcr(o: Ocr) {
+        ui.postDelayed({ if (scanBusy && ocr !== o && !isDestroyed) retireOcr(o) else runCatching { o.close() } }, 3_000L)
+    }
+
+    /** Canh vòng quét: một lần đọc treo quá lâu thì bỏ, dựng lại bộ đọc chữ và quét tiếp. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running || source != "ocr" || isDestroyed) return
+            if (scanBusy && SystemClock.elapsedRealtime() - scanStartedAt > 45_000L) {
+                scanBusy = false
+                ErrorLog.add(ErrorLog.AREA_OCR, "Một lần quét chữ bị treo quá 45 giây, đã khởi động lại bộ đọc chữ.")
+                val o = ocr
+                ocr = null
+                o?.let { retireOcr(it) }
+                scheduleScan(300)
+            }
+            ui.postDelayed(this, 15_000L)
+        }
+    }
+
     private fun interval(): Long {
         val base = p.scanMs.toLong().coerceIn(100, 3000)
         return if (engine().isCloud) max(base, 1500L) else base
@@ -842,6 +869,7 @@ class WebTranslateActivity : Activity() {
         val r = captureRect() ?: run { scheduleScan(1000); return }
         val bmp = try { Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888) } catch (_: Throwable) { scheduleScan(2000); return }
         scanBusy = true
+        scanStartedAt = SystemClock.elapsedRealtime()
         val copy = {
             try {
                 PixelCopy.request(window, r, bmp, { res ->
