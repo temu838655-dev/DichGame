@@ -1,0 +1,57 @@
+name: Emu diag
+on:
+  push:
+    branches: ["emu-diag/**"]
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 35, target: google_apis, gpu: swiftshader_indirect }
+          - { api: 35, target: google_apis, gpu: guest }
+          - { api: 35, target: google_apis_playstore, gpu: swiftshader_indirect }
+          - { api: 36, target: google_apis, gpu: guest }
+    env:
+      API: ${{ matrix.api }}
+      TARGET: ${{ matrix.target }}
+      GPU: ${{ matrix.gpu }}
+    steps:
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm; nproc; free -m; df -h / | tail -1
+      - name: Install
+        run: |
+          R="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$R/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          t0=$(date +%s)
+          "$SM" --install emulator platform-tools "system-images;android-$API;$TARGET;x86_64" --channel=0 >/dev/null
+          echo "install seconds: $(( $(date +%s) - t0 ))"
+          echo no | "$R/cmdline-tools/latest/bin/avdmanager" create avd --force -n t -k "system-images;android-$API;$TARGET;x86_64" -d pixel_6
+          "$R/emulator/emulator" -version | head -3
+      - name: Boot
+        run: |
+          R="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$R/platform-tools:$R/emulator:$PATH"
+          nohup emulator -avd t -no-window -gpu "$GPU" -no-snapshot -noaudio -no-boot-anim -verbose -show-kernel > "$RUNNER_TEMP/emu.log" 2>&1 &
+          EP=$!
+          ok=0
+          for i in $(seq 1 90); do
+            sleep 10
+            if ! kill -0 "$EP" 2>/dev/null; then echo "EMULATOR PROCESS DIED at ~$((i*10))s"; wait "$EP"; echo "exit code: $?"; break; fi
+            b=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$b" = "1" ]; then echo "BOOTED at ~$((i*10))s"; ok=1; break; fi
+          done
+          echo "ok=$ok"
+          adb devices || true
+          echo "---- emulator.log (không gồm queryConfigs) ----"
+          grep -v "queryConfigs\|SharedLibrary" "$RUNNER_TEMP/emu.log" | tail -60 | cut -c1-240
+          ls -la /tmp/android-runner 2>/dev/null | head
+          sudo dmesg 2>/dev/null | tail -15 || true
+          [ "$ok" = 1 ]
