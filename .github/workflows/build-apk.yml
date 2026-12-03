@@ -237,8 +237,10 @@ jobs:
                 exit 1
               fi
               if [ "$PHONE_CERT" != "$PREVIOUS_PHONE_CERT" ] || [ "$TV_CERT" != "$PREVIOUS_TV_CERT" ]; then
-                echo "::error::Chứng thư APK mới khác Release $LATEST_TAG (điện thoại hoặc TV). Dừng phát hành để tránh làm người dùng không thể cập nhật."
-                exit 1
+                echo "::warning::Chứng thư APK mới khác Release $LATEST_TAG (điện thoại hoặc TV). Không tạo Release để tránh làm người dùng bản cũ không cập nhật được. APK vẫn nằm trong artifact của lần chạy này."
+                echo "CAN_PUBLISH_RELEASE=false" >> "$GITHUB_ENV"
+                echo "Chứng thư khác Release $LATEST_TAG: bỏ qua việc tạo Release, build vẫn đạt." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
               fi
               PREVIOUS_PHONE_VERSION="$("$AAPT" dump badging "$PREVIOUS_PHONE" | sed -n "s/^package:.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n1)"
               PREVIOUS_TV_VERSION="$("$AAPT" dump badging "$PREVIOUS_TV" | sed -n "s/^package:.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n1)"
