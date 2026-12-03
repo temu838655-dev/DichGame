@@ -62,7 +62,7 @@ jobs:
           package="system-images;android-35;google_apis;x86_64"
           image="$sdk_root/system-images/android-35/google_apis/x86_64/system.img"
           for attempt in 1 2 3; do
-            if "$sdkmanager" --sdk_root="$sdk_root" --install "$package" && test -s "$image"; then
+            if "$sdkmanager" --sdk_root="$sdk_root" --install "$package" emulator platform-tools --channel=0 && test -s "$image" && test -x "$sdk_root/emulator/emulator"; then
               exit 0
             fi
             "$sdkmanager" --sdk_root="$sdk_root" --uninstall "$package" || true
@@ -72,17 +72,42 @@ jobs:
           exit 1
 
       - name: Chạy trên máy giả lập
-        uses: reactivecircus/android-emulator-runner@v2
+        shell: bash {0}
         env:
           SMOKE_ONLY: ${{ github.event.inputs.only }}
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-boot-timeout: 900
-          script: bash ci/smoke.sh
+          ANDROID_AVD_HOME: /home/runner/.android/avd
+        run: |
+          R="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export PATH="$R/platform-tools:$R/emulator:$R/cmdline-tools/latest/bin:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force -n test -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          printf 'hw.cpu.ncore=2\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          nohup emulator -avd test -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EP=$!
+          booted=0
+          for i in $(seq 1 90); do
+            sleep 10
+            if ! kill -0 "$EP" 2>/dev/null; then
+              echo "::error::Máy giả lập thoát sớm."
+              grep -v "queryConfigs\|SharedLibrary" "$RUNNER_TEMP/emulator.log" | tail -40 | cut -c1-240
+              exit 1
+            fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then booted=1; break; fi
+          done
+          if [ "$booted" != 1 ]; then
+            echo "::error::Máy giả lập không khởi động xong sau 15 phút."
+            exit 1
+          fi
+          echo "Máy giả lập sẵn sàng sau khoảng $((i*10)) giây"
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell input keyevent 82
+          sleep 5
+          bash ci/smoke.sh
+          rc=$?
+          adb emu kill >/dev/null 2>&1 || true
+          exit $rc
 
       - uses: actions/upload-artifact@v4
         if: always()
