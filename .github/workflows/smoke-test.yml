@@ -35,7 +35,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.11.1"
 
       - name: Build bản debug
         run: gradle :app:assembleDebug -PnoNative --no-daemon --stacktrace
@@ -76,7 +76,7 @@ jobs:
         env:
           SMOKE_ONLY: ${{ github.event.inputs.only }}
         with:
-          api-level: 34
+          api-level: 36
           target: google_apis
           arch: x86_64
           profile: pixel_6

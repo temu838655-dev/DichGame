@@ -28,14 +28,18 @@ val downloadSherpa by tasks.registering {
 
 android {
     namespace = "com.dichgame.app"
-    compileSdk = 34
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.dichgame.app"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 20 + buildNo
-        versionName = if (buildNo > 0) "2.0.$buildNo" else "2.0"
+        // -PappVersionName=x.y.z do workflow "Bản chính thức" truyền vào; không có thì dùng số theo bản dựng.
+        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() }
+            ?: if (buildNo > 0) "2.0.$buildNo" else "2.0"
         buildConfigField("int", "BUILD_NO", "$buildNo")
+        // Bản đưa lên Google Play (buildType "play"): không có bộ tự cập nhật và quyền cài APK.
+        buildConfigField("boolean", "PLAY_BUILD", "false")
         // Engine Remote Play (chiaki-ng) chỉ dựng cho chip arm64 (gần như mọi điện thoại hiện nay).
         // Bản armeabi-v7a và x86_64 vẫn chạy bình thường nhưng không có phần chơi PS5 trong app.
         externalNativeBuild {
@@ -92,10 +96,27 @@ android {
             keyPassword = System.getenv("KEY_PASSWORD") ?: "dichgame123"
         }
     }
+    // Khóa tải lên Google Play: chỉ nạp từ biến môi trường, không có giá trị mặc định và không bao giờ nằm trong repo.
+    // Thiếu biến thì gói AAB ra không ký (workflow "Bản chính thức" từ chối chạy khi thiếu khóa).
+    val playKeystore = System.getenv("PLAY_KEYSTORE_FILE")
+    if (!playKeystore.isNullOrBlank()) {
+        signingConfigs.create("play") {
+            storeFile = file(playKeystore)
+            storePassword = System.getenv("PLAY_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("PLAY_KEY_ALIAS")
+            keyPassword = System.getenv("PLAY_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
+        }
+        create("play") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.findByName("play")
+            buildConfigField("boolean", "PLAY_BUILD", "true")
         }
         // Debug dùng khóa debug mặc định do Android Gradle Plugin tạo.
     }

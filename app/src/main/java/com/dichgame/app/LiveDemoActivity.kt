@@ -49,6 +49,7 @@ class LiveDemoActivity : Activity(), SurfaceHolder.Callback {
         val h = (240 * resources.displayMetrics.density).toInt()
         root.addView(vid, FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.CENTER))
         setContentView(root)
+        fitSystemBars()
         Prefs(this).lang = "en"
         val mode = intent.getStringExtra("mode")
         onceMode = mode == "uionce"

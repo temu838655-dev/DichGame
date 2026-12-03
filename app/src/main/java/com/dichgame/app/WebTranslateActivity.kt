@@ -303,6 +303,7 @@ class WebTranslateActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        onSystemBack { handleBack() }
         p = Prefs(this)
         sp = getSharedPreferences("web", MODE_PRIVATE)
         source = sp.getString("source", "cc") ?: "cc"
@@ -463,6 +464,7 @@ class WebTranslateActivity : Activity() {
         panel.addView(adj)
         root.addView(panel)
         setContentView(root)
+        fitSystemBars()
 
         speaker = Speaker(this, p).also { sk ->
             sk.onAiError = { m -> ErrorLog.add(ErrorLog.AREA_VOICE, m) }
@@ -1187,14 +1189,16 @@ class WebTranslateActivity : Activity() {
         super.onPause()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBack() {
         when {
             adjusting -> leaveAdjust()
             ::web.isInitialized && web.canGoBack() -> web.goBack()
-            else -> super.onBackPressed()
+            else -> finish()
         }
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = handleBack()
 
     override fun onDestroy() {
         cloudRefresh.close()

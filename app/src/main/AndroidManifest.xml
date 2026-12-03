@@ -24,6 +24,7 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/DgTheme">
         <receiver android:name="com.dichgame.update.UpdateReceiver" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">

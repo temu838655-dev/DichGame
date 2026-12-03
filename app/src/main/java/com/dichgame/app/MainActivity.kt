@@ -55,21 +55,26 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (BuildConfig.PLAY_BUILD) return
         com.dichgame.update.Updater.setVisible(true)
         com.dichgame.update.Updater.addListener(updListener)
     }
 
     override fun onStop() {
-        com.dichgame.update.Updater.removeListener(updListener)
-        com.dichgame.update.Updater.setVisible(false)
+        if (!BuildConfig.PLAY_BUILD) {
+            com.dichgame.update.Updater.removeListener(updListener)
+            com.dichgame.update.Updater.setVisible(false)
+        }
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         render()
-        com.dichgame.update.Updater.onResume()
-        if (Prefs(this).updateNotice) com.dichgame.update.Updater.check(false)
+        if (!BuildConfig.PLAY_BUILD) {
+            com.dichgame.update.Updater.onResume()
+            if (Prefs(this).updateNotice) com.dichgame.update.Updater.check(false)
+        }
         CrashLog.showIfAny(this)
         // "Chọn và dịch ngay" trong Kho game: mở luôn bước bắt đầu
         if (intent?.getBooleanExtra("go", false) == true) {
@@ -87,7 +92,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         p = Prefs(this)
-        bannerKind = UpdateUi.bannerKind(com.dichgame.update.Updater.state)
+        bannerKind = if (BuildConfig.PLAY_BUILD) "" else UpdateUi.bannerKind(com.dichgame.update.Updater.state)
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
         val con = PsStore.load(this)?.takeIf { it.players.isNotEmpty() }
@@ -96,7 +101,7 @@ class MainActivity : Activity() {
         content.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 126))
         content.apply {
             put(header(con != null), 4, 14)
-            UpdateUi.banner(this@MainActivity)?.let { put(it, 0, 12) }
+            if (!BuildConfig.PLAY_BUILD) UpdateUi.banner(this@MainActivity)?.let { put(it, 0, 12) }
             put(statusRow(con != null), 0, 12)
             put(consoleCard(con), 0, 12)
             put(navCard("📺", "Phụ đề trên TV",
@@ -127,6 +132,7 @@ class MainActivity : Activity() {
         root.addView(sv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(dock(), FrameLayout.LayoutParams(MATCH_PARENT, Ui.dp(this, 112), Gravity.BOTTOM))
         setContentView(root)
+        fitSystemBars()
     }
 
     private fun versionName(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }

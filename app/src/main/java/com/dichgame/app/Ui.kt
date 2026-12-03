@@ -434,6 +434,37 @@ fun LinearLayout.divide(start: Number = 0) {
  * Màn hình: nền tối có quầng sáng, thanh trên có nút quay lại tròn (kính) bên trái và tiêu đề ở giữa
  * (bỏ trống tiêu đề và back=false thì không có thanh), nội dung cuộn được.
  */
+/** Cạnh trái, trên, phải, dưới mà thanh hệ thống, khuyết màn hình và bàn phím đang chiếm. */
+private fun systemInsets(w: android.view.WindowInsets): IntArray =
+    if (Build.VERSION.SDK_INT >= 30) {
+        val i = w.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
+        intArrayOf(i.left, i.top, i.right, i.bottom)
+    } else {
+        @Suppress("DEPRECATION")
+        intArrayOf(w.systemWindowInsetLeft, w.systemWindowInsetTop, w.systemWindowInsetRight, w.systemWindowInsetBottom)
+    }
+
+/**
+ * Từ Android 15, màn hình luôn vẽ tràn mép: chừa chỗ cho thanh trạng thái, thanh điều hướng, khuyết màn hình và bàn phím
+ * để nội dung không bị che. Gọi sau mỗi lần setContentView; ở bản Android cũ các cạnh này bằng 0 nên không đổi gì.
+ */
+fun Activity.fitSystemBars() {
+    val content = findViewById<View>(android.R.id.content) ?: return
+    content.setOnApplyWindowInsetsListener { v, w ->
+        val i = systemInsets(w)
+        v.setPadding(i[0], i[1], i[2], i[3])
+        w
+    }
+    content.requestApplyInsets()
+}
+
+/** Android 13+ gửi nút Back qua cơ chế mới (từ API 36 không còn gọi onBackPressed): đăng ký xử lý ở đây, máy cũ vẫn dùng onBackPressed. */
+fun Activity.onSystemBack(action: () -> Unit) {
+    if (Build.VERSION.SDK_INT >= 33) {
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { action() }
+    }
+}
+
 fun Activity.screen(title: String, back: Boolean = true, build: LinearLayout.() -> Unit) {
     window.statusBarColor = Ui.BG
     window.navigationBarColor = Ui.BG
@@ -463,4 +494,5 @@ fun Activity.screen(title: String, back: Boolean = true, build: LinearLayout.() 
     root.addView(sv, Ui.lp(MATCH_PARENT, 0, 1f))
     frame.addView(root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     setContentView(frame)
+    fitSystemBars()
 }
