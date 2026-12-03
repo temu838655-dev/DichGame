@@ -59,8 +59,8 @@ jobs:
             exit 1
           fi
           echo "SDK manager: $sdkmanager"
-          package="system-images;android-34;google_apis;x86_64"
-          image="$sdk_root/system-images/android-34/google_apis/x86_64/system.img"
+          package="system-images;android-35;google_apis;x86_64"
+          image="$sdk_root/system-images/android-35/google_apis/x86_64/system.img"
           for attempt in 1 2 3; do
             if "$sdkmanager" --sdk_root="$sdk_root" --install "$package" && test -s "$image"; then
               exit 0
@@ -76,11 +76,12 @@ jobs:
         env:
           SMOKE_ONLY: ${{ github.event.inputs.only }}
         with:
-          api-level: 36
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          emulator-boot-timeout: 900
           script: bash ci/smoke.sh
 
       - uses: actions/upload-artifact@v4
