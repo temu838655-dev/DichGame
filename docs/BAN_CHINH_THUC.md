@@ -27,7 +27,7 @@ Thêm 4 Actions secrets (Settings → Secrets and variables → Actions):
 - `KEY_ALIAS`: `dichgame-release`
 - `KEY_PASSWORD`: mật khẩu khóa
 
-Có đủ 4 secret này thì Build APK cũng được phép tạo Release, nhưng Release sẽ ký bằng khóa mới nên người đang dùng bản cũ phải gỡ rồi cài lại (xem `ANDROID_SIGNING_KEY_ROTATION.md`).
+Có đủ 4 secret này, Build APK ký bằng khóa mới. Khi chứng thư khác Release gần nhất, Build APK bỏ qua việc tạo Release (build vẫn đạt, APK nằm trong artifact) để người dùng bản cũ không bị lỗi cập nhật; người đó phải gỡ rồi cài lại (xem `ANDROID_SIGNING_KEY_ROTATION.md`).
 
 ## 2. Chạy workflow
 
