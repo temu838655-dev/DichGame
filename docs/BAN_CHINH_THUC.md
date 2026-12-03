@@ -27,7 +27,7 @@ Thêm 4 Actions secrets (Settings → Secrets and variables → Actions):
 - `KEY_ALIAS`: `dichgame-release`
 - `KEY_PASSWORD`: mật khẩu khóa
 
-Thêm đủ 4 secret này cũng mở khóa việc tự phát hành Release của Build APK (xem `ANDROID_SIGNING_KEY_ROTATION.md`).
+Có đủ 4 secret này thì Build APK cũng được phép tạo Release, nhưng Release sẽ ký bằng khóa mới nên người đang dùng bản cũ phải gỡ rồi cài lại (xem `ANDROID_SIGNING_KEY_ROTATION.md`).
 
 ## 2. Chạy workflow
 
@@ -52,5 +52,5 @@ Cài `DichGame-rieng.apk`. Vì khác khóa ký với các bản build cũ, Andro
 
 ## Chưa kiểm thử
 
-- Máy thật và Android 16 thật: quy trình chỉ chạy thử trên máy ảo trong CI.
+- Máy thật và Android 16 thật: giao diện và nút Back chỉ được thử trên máy ảo Android 15 trong CI, cập nhật trong app thử trên Android 14.
 - Việc Google duyệt: app chụp màn hình, vẽ đè lên ứng dụng khác, ghi âm và có engine Remote Play, nên có thể bị hỏi thêm khi duyệt.
