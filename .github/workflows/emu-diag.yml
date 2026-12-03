@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { api: 34, target: google_apis, gpu: swiftshader_indirect }
           - { api: 35, target: google_apis, gpu: swiftshader_indirect }
           - { api: 35, target: google_apis, gpu: guest }
           - { api: 35, target: google_apis_playstore, gpu: swiftshader_indirect }
-          - { api: 36, target: google_apis, gpu: guest }
     env:
       API: ${{ matrix.api }}
       TARGET: ${{ matrix.target }}
@@ -34,12 +34,15 @@ jobs:
           "$SM" --install emulator platform-tools "system-images;android-$API;$TARGET;x86_64" --channel=0 >/dev/null
           echo "install seconds: $(( $(date +%s) - t0 ))"
           echo no | "$R/cmdline-tools/latest/bin/avdmanager" create avd --force -n t -k "system-images;android-$API;$TARGET;x86_64" -d pixel_6
-          "$R/emulator/emulator" -version | head -3
+          "$R/cmdline-tools/latest/bin/avdmanager" list avd | head -12
+          ls -la "$HOME/.android/avd" || true
       - name: Boot
         shell: bash {0}
         run: |
           R="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$R/platform-tools:$R/emulator:$PATH"
+          ls "$HOME/.android/avd" || true
+          emulator -list-avds || true
           nohup emulator -avd t -no-window -gpu "$GPU" -no-snapshot -noaudio -no-boot-anim -verbose -show-kernel > "$RUNNER_TEMP/emu.log" 2>&1 &
           EP=$!
           ok=0
