@@ -119,11 +119,13 @@ class SettingsActivity : Activity() {
             put(head, 8, 14)
             put(SUi.banner(a) { open("about") }, 0, 0)
             put(Hub.card(a, p), 18, 0)
-            group(null, 0, 18) {
-                addView(SUi.tileSwitchRow(a, Ui.iconTile(a, ToolIcon.Kind.BELL, Color.parseColor("#FF7B7B"), Color.parseColor("#E0403F")),
-                    "Nhận tin mới", p.updateNotice) { p.updateNotice = it })
+            if (!BuildConfig.PLAY_BUILD) {
+                group(null, 0, 18) {
+                    addView(SUi.tileSwitchRow(a, Ui.iconTile(a, ToolIcon.Kind.BELL, Color.parseColor("#FF7B7B"), Color.parseColor("#E0403F")),
+                        "Nhận tin mới", p.updateNotice) { p.updateNotice = it })
+                }
+                note("Báo khi có bản mới của app lúc mở app, rồi cập nhật ngay trong app. Tắt thì chỉ kiểm tra khi bấm “Kiểm tra bản mới” trong Giới thiệu và hỗ trợ.")
             }
-            note("Báo khi có bản mới của app lúc mở app, rồi cập nhật ngay trong app. Tắt thì chỉ kiểm tra khi bấm “Kiểm tra bản mới” trong Giới thiệu và hỗ trợ.")
             group(null, 0, 18) {
                 addView(SUi.hubRow(a, Ui.iconTile(a, ToolIcon.Kind.WARN, Color.parseColor("#B58CFF"), Color.parseColor("#7C4DE8")),
                     "Nhật ký lỗi", if (CrashLog.history(a).isEmpty() && ErrorLog.isEmpty()) "Chưa có" else "Có ghi chép") { open("errlog") })
@@ -685,8 +687,12 @@ class SettingsActivity : Activity() {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() } catch (_: Exception) { "?" }
             group("PHIÊN BẢN", 16, 4) {
                 addView(Ui.tv(a, "Dịch game $ver" + (if (BuildConfig.BUILD_NO > 0) " (bản dựng ${BuildConfig.BUILD_NO})" else ""), 16f, Ui.TEXT, true))
-                addView(Ui.tv(a, "Có bản mới thì app tự báo khi mở, và cập nhật ngay trong app, không cần ra trình duyệt.", 13.5f, Ui.SUB), Ui.lpm(a, 6, 0))
-                row(Ui.button(a, "Kiểm tra bản mới") { UpdateUi.show(a, check = true) }, 12, 6)
+                if (!BuildConfig.PLAY_BUILD) {
+                    addView(Ui.tv(a, "Có bản mới thì app tự báo khi mở, và cập nhật ngay trong app, không cần ra trình duyệt.", 13.5f, Ui.SUB), Ui.lpm(a, 6, 0))
+                    row(Ui.button(a, "Kiểm tra bản mới") { UpdateUi.show(a, check = true) }, 12, 6)
+                } else {
+                    addView(Ui.tv(a, "Bản này cập nhật qua Google Play.", 13.5f, Ui.SUB), Ui.lpm(a, 6, 0))
+                }
             }
             group("HỖ TRỢ", 0) {
                 addView(Ui.navRow(a, null, "Báo lỗi / yêu cầu game", "Mở trang tạo báo cáo trên GitHub, đã điền sẵn thông tin máy") { report() })

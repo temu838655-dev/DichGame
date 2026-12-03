@@ -322,8 +322,27 @@ webocr() {
   adb shell am force-stop "$PKG"
 }
 
+webback() {
+  # Nút Back (thanh điều hướng/cử chỉ) phải thoát khỏi màn Dịch video web, kể cả trên Android 16 không còn gọi onBackPressed
+  adb shell am force-stop "$PKG"
+  adb shell am start -W -n "$PKG/.WebTranslateActivity" >/dev/null 2>&1
+  sleep 6
+  top_now() { adb shell dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|mResumedActivity" | head -2; }
+  top_now | grep -q "WebTranslateActivity" || echo "Nút Back: màn Dịch video web không mở được để thử" >> "$OUT/back-fail.txt"
+  local left=0
+  for i in 1 2 3 4 5; do
+    adb shell input keyevent KEYCODE_BACK; sleep 2
+    if ! top_now | grep -q "WebTranslateActivity"; then left=$i; break; fi
+  done
+  top_now > "$OUT/back.txt"
+  echo "so lan bam Back de thoat: $left" >> "$OUT/back.txt"
+  [ "$left" -gt 0 ] || echo "Nút Back không thoát được khỏi màn Dịch video web sau 5 lần bấm" >> "$OUT/back-fail.txt"
+  adb shell am force-stop "$PKG"
+}
+
 if [ "${SMOKE_ONLY:-}" = "ocr" ]; then
   webocr
+  webback
   adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
   grep -q "dichgame" "$OUT/crash.txt" || : > "$OUT/crash.txt"
   exit 0
@@ -356,6 +375,7 @@ set_prefs ci/prefs-full.xml
 run_screens b-full
 
 webocr
+webback
 
 # Dịch phụ đề trong màn chơi (không cần ghi màn hình): SurfaceView vẽ sẵn phụ đề -> PixelCopy -> OCR -> dịch -> hiện (nhật ký DG_LIVE)
 adb logcat -c

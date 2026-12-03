@@ -180,6 +180,8 @@ class KhoGameActivity : Activity() {
 
         root.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { topMargin = dp(8) })
         setContentView(root)
+        fitSystemBars()
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(BACKDROP))
         drawTabs()
         fill()
     }

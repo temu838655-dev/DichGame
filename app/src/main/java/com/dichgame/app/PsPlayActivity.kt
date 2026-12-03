@@ -217,6 +217,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        onSystemBack { leave() }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         mode = intent.getStringExtra(EXTRA_MODE) ?: "phone"
         wantTranslate = intent.getBooleanExtra(EXTRA_TRANSLATE, false)
@@ -763,6 +764,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         root.addView(bar); root.addView(pills); root.addView(pill); root.addView(chip); root.addView(grip); root.addView(handle); root.addView(stat); root.addView(adjBar)
         playRoot = root
         setContentView(root)
+        fitSystemBars()
     }
 
     /** Áp dụng kiểu dáng theo hướng màn hình hiện tại; không tạo lại view nào. */
@@ -772,6 +774,7 @@ class PsPlayActivity : Activity(), SurfaceHolder.Callback {
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
         window.decorView.systemUiVisibility =
             if (land) (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)

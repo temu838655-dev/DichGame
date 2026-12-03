@@ -3,6 +3,7 @@
     <style name="DgTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:alertDialogTheme">@style/DgDialog</item>
         <item name="android:colorAccent">#FFD54A</item>
+        <item name="android:windowBackground">#070D09</item>
     </style>
 
     <style name="DgDialog" parent="@android:style/Theme.Material.Dialog.Alert">

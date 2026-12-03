@@ -205,6 +205,6 @@ class DgApp : Application() {
         CrashLog.install(this)
         ErrorLog.store = ErrorLogFile(java.io.File(filesDir, "dg-errors.txt"))
         // Cập nhật ngay trong app (số bản dựng và tên file APK trong bản phát hành của app điện thoại)
-        com.dichgame.update.Updater.init(this, BuildConfig.BUILD_NO, "DichGame.apk")
+        if (!BuildConfig.PLAY_BUILD) com.dichgame.update.Updater.init(this, BuildConfig.BUILD_NO, "DichGame.apk")
     }
 }

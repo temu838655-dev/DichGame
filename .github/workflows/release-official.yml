@@ -1,0 +1,220 @@
+name: Bản chính thức (Google Play + APK dùng riêng)
+
+# Chạy tay ở tab Actions. Tạo 2 file ký bằng khóa riêng của bạn (GitHub Secrets):
+#   - DichGame-Play.aab  : gói tải lên Google Play (không có bộ tự cập nhật, không có quyền cài APK)
+#   - DichGame-rieng.apk : APK cài trực tiếp để dùng riêng (có bộ tự cập nhật như bản thường)
+# Không bao giờ ký bằng khóa cũ nằm trong repo. Chế độ "thử nghiệm" dùng khóa tạm sinh ngay trong lần chạy, chỉ để kiểm tra quy trình.
+on:
+  workflow_dispatch:
+    inputs:
+      selftest:
+        description: "Thử nghiệm quy trình bằng khóa tạm (file ra KHÔNG dùng được để phát hành)"
+        type: boolean
+        default: false
+      version_name:
+        description: "Số phiên bản hiển thị (ví dụ 2.1.0)"
+        type: string
+        default: "2.1.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  official:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # versionCode = 20 + buildNo. Số này luôn lớn hơn mọi bản dựng thường và chỉ tăng, để Google Play nhận mọi lần tải lên sau.
+      - name: Tính số bản dựng chính thức
+        run: echo "OFFICIAL_BUILD_NO=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Lấy engine Remote Play (chiaki-ng)
+        run: |
+          git submodule update --init --depth 1 third_party/chiaki-ng
+          cd third_party/chiaki-ng
+          git submodule update --init --depth 1 third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl
+
+      - name: Áp dụng cầu nối âm thanh PCM cho Chiaki
+        run: python3 tools/patch-chiaki-audio-pcm.py
+
+      - name: Vá bộ giải mã hình của Chiaki (treo khi xoay màn hình)
+        run: python3 tools/patch-chiaki-video-decoder.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài protoc và gói Python protobuf
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          python -m pip install "protobuf>=4,<6"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # Khóa ký: lấy từ GitHub Secrets. Thiếu thì dừng, không bao giờ rơi về khóa trong repo.
+      - name: Nạp khóa ký
+        env:
+          SELFTEST: ${{ inputs.selftest }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          JKS="$RUNNER_TEMP/official.jks"
+          if [ "$SELFTEST" = "true" ]; then
+            STORE_PW="$(openssl rand -hex 16)"
+            ALIAS="selftest"
+            echo "::add-mask::$STORE_PW"
+            keytool -genkeypair -keystore "$JKS" -storetype PKCS12 -alias "$ALIAS" -keyalg RSA -keysize 2048 \
+              -validity 30 -storepass "$STORE_PW" -keypass "$STORE_PW" -dname "CN=DichGame selftest" >/dev/null
+            KEY_PW="$STORE_PW"
+            echo "SELFTEST_RUN=true" >> "$GITHUB_ENV"
+          else
+            for name in KEYSTORE_BASE64 SECRET_STORE_PASSWORD SECRET_KEY_ALIAS SECRET_KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error::Chưa có khóa ký riêng. Thêm đủ 4 GitHub Secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) rồi chạy lại. Hướng dẫn: docs/BAN_CHINH_THUC.md"
+                exit 1
+              fi
+            done
+            echo "$KEYSTORE_BASE64" | base64 -d > "$JKS"
+            test -s "$JKS"
+            STORE_PW="$SECRET_STORE_PASSWORD"; ALIAS="$SECRET_KEY_ALIAS"; KEY_PW="$SECRET_KEY_PASSWORD"
+            echo "SELFTEST_RUN=false" >> "$GITHUB_ENV"
+          fi
+          NEW_CERT="$(keytool -list -v -keystore "$JKS" -alias "$ALIAS" -storepass "$STORE_PW" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1)"
+          test -n "$NEW_CERT"
+          # Khóa cũ nằm công khai trong repo coi như đã lộ: từ chối ký bằng nó.
+          if [ -s keystore/dichgame.jks ]; then
+            OLD_CERT="$(keytool -list -v -keystore keystore/dichgame.jks -storepass dichgame123 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1 || true)"
+            if [ -n "$OLD_CERT" ] && [ "$OLD_CERT" = "$NEW_CERT" ]; then
+              echo "::error::Khóa này trùng khóa công khai trong repo. Hãy tạo khóa mới (docs/BAN_CHINH_THUC.md)."
+              exit 1
+            fi
+          fi
+          {
+            echo "KEYSTORE_FILE=$JKS"
+            echo "KEYSTORE_PASSWORD=$STORE_PW"
+            echo "KEY_ALIAS=$ALIAS"
+            echo "KEY_PASSWORD=$KEY_PW"
+            echo "PLAY_KEYSTORE_FILE=$JKS"
+            echo "PLAY_KEYSTORE_PASSWORD=$STORE_PW"
+            echo "PLAY_KEY_ALIAS=$ALIAS"
+            echo "PLAY_KEY_PASSWORD=$KEY_PW"
+            echo "OFFICIAL_CERT_SHA256=$NEW_CERT"
+          } >> "$GITHUB_ENV"
+          echo "Chứng thư khóa ký (SHA-256): $NEW_CERT"
+
+      - name: Cài NDK Android (thử lại khi tải lỗi)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          for attempt in 1 2 3; do
+            if "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "ndk;28.2.13676358"; then
+              if [ -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties" ]; then break; fi
+            fi
+            rm -rf "$ANDROID_HOME/ndk/28.2.13676358"
+            if [ "$attempt" -eq 3 ]; then echo "::error::Không tải được Android NDK."; exit 1; fi
+            sleep $((attempt * 15))
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Đóng gói LG receiver vào app
+        run: |
+          npm install -g @webos-tools/cli
+          bash webos/package-dev.sh
+          mkdir -p app/src/main/assets/tv
+          packages=(webos/dist/*.ipk)
+          test "${#packages[@]}" -eq 1
+          test -s "${packages[0]}"
+          cp "${packages[0]}" app/src/main/assets/tv/dichgame-lg.ipk
+          python3 samsung/export-project.py app/src/main/assets/tv/DichGame-Samsung-source.zip
+
+      - name: Build TV receiver và nhúng bộ cài vào điện thoại
+        run: |
+          gradle :tv:assembleRelease -PbuildNo=$OFFICIAL_BUILD_NO --no-daemon --stacktrace
+          mkdir -p app/src/main/assets/tv
+          test -s tv/build/outputs/apk/release/tv-release.apk
+          cp tv/build/outputs/apk/release/tv-release.apk app/src/main/assets/tv/DichGame-TV.apk
+
+      - name: Build APK dùng riêng và gói Google Play
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          gradle :app:assembleRelease :app:bundlePlay -PbuildNo=$OFFICIAL_BUILD_NO -PappVersionName="${VERSION_NAME:-2.1.0}" --no-daemon --stacktrace
+          ls -la app/build/outputs/apk/release app/build/outputs/bundle/play
+
+      - name: Gom file và xác minh
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          AAB="$(ls app/build/outputs/bundle/play/*.aab | head -n1)"
+          cp "$AAB" dist/DichGame-Play.aab
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/DichGame-rieng.apk
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          APKSIGNER="$BUILD_TOOLS/apksigner"; AAPT="$BUILD_TOOLS/aapt"
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          # --- APK dùng riêng
+          "$APKSIGNER" verify --verbose dist/DichGame-rieng.apk
+          APK_CERT="$("$APKSIGNER" verify --print-certs dist/DichGame-rieng.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1)"
+          APK_BADGING="$("$AAPT" dump badging dist/DichGame-rieng.apk)"
+          APK_PKG="$(echo "$APK_BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n1)"
+          APK_VC="$(echo "$APK_BADGING" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" | head -n1)"
+          APK_VN="$(echo "$APK_BADGING" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" | head -n1)"
+          APK_TARGET="$(echo "$APK_BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" | head -n1)"
+          test "$APK_PKG" = "com.dichgame.app"
+          test "$APK_TARGET" = "36"
+          test "$(echo "$APK_CERT" | tr -d ':' | tr 'A-F' 'a-f')" = "$(echo "$OFFICIAL_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
+          # --- AAB Google Play
+          jarsigner -verify dist/DichGame-Play.aab | tail -n 3
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle=dist/DichGame-Play.aab > "$RUNNER_TEMP/aab-manifest.xml"
+          grep -q 'package="com.dichgame.app"' "$RUNNER_TEMP/aab-manifest.xml"
+          grep -q 'android:targetSdkVersion="36"' "$RUNNER_TEMP/aab-manifest.xml"
+          grep -q "android:versionCode=\"$APK_VC\"" "$RUNNER_TEMP/aab-manifest.xml"
+          if grep -q "REQUEST_INSTALL_PACKAGES" "$RUNNER_TEMP/aab-manifest.xml"; then echo "::error::AAB còn quyền cài APK."; exit 1; fi
+          if grep -q "UpdateReceiver" "$RUNNER_TEMP/aab-manifest.xml"; then echo "::error::AAB còn bộ nhận cập nhật."; exit 1; fi
+          AAB_CERT="$(keytool -printcert -jarfile dist/DichGame-Play.aab | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1)"
+          test "$AAB_CERT" = "$OFFICIAL_CERT_SHA256"
+          {
+            echo "### Bản chính thức"
+            if [ "$SELFTEST_RUN" = "true" ]; then echo; echo "**CHẾ ĐỘ THỬ NGHIỆM: ký bằng khóa tạm, không dùng để phát hành.**"; fi
+            echo
+            echo "| Mục | Giá trị |"
+            echo "| --- | --- |"
+            echo "| Package | $APK_PKG |"
+            echo "| Phiên bản | $APK_VN (versionCode $APK_VC) |"
+            echo "| Nhắm Android | API $APK_TARGET |"
+            echo "| Chứng thư khóa ký SHA-256 | \`$OFFICIAL_CERT_SHA256\` |"
+            echo "| DichGame-Play.aab | $(du -h dist/DichGame-Play.aab | cut -f1) |"
+            echo "| DichGame-rieng.apk | $(du -h dist/DichGame-rieng.apk | cut -f1) |"
+            echo
+            echo "AAB: không có quyền REQUEST_INSTALL_PACKAGES, không có bộ nhận cập nhật, đã ký bằng cùng khóa với APK."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DichGame-${{ env.SELFTEST_RUN == 'true' && 'THU-NGHIEM' || 'CHINH-THUC' }}
+          path: |
+            dist/DichGame-Play.aab
+            dist/DichGame-rieng.apk
+          retention-days: 30
+          if-no-files-found: error
