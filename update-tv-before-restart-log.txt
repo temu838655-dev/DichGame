@@ -1,0 +1,10 @@
+--------- beginning of main
+12-03 10:30:19.076  6043  6043 I DG_UPD  : trang-thai dang-kiem-tra
+12-03 10:30:20.318  6043  6043 I DG_UPD  : trang-thai co-ban-moi build=2 size=1056864
+12-03 10:30:29.590  6043  6043 I DG_UPD  : trang-thai dang-tai 0/1056864
+12-03 10:30:30.083  6043  6043 I DG_UPD  : trang-thai dang-tai 2660/1056864
+12-03 10:30:30.237  6043  6043 I DG_UPD  : trang-thai dang-tai 1056864/1056864
+12-03 10:30:30.242  6043  6043 I DG_UPD  : trang-thai can-quyen-cai-dat
+12-03 10:30:37.801  6043  6043 I DG_UPD  : trang-thai dang-cai build=2
+12-03 10:30:37.802  6043  6043 I DG_UPD  : da-giao-cho-trinh-cai-dat session=1138044263
+12-03 10:30:41.966  6864  6864 I DG_UPD  : trinh-cai-dat status=0 msg=INSTALL_SUCCEEDED: Session installed

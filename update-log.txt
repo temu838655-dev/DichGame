@@ -1,0 +1,10 @@
+[phone] bắt đầu 10:28:53
+[phone] mã phiên bản trước: 21
+[phone] mã phiên bản sau: 22
+[phone] xong 10:30:18
+[tv] bắt đầu 10:30:18
+[tv] mã phiên bản trước: 4
+[tv] mã phiên bản sau: 5
+[tv] xong 10:30:51
+[real] bắt đầu 10:30:51
+12-03 10:30:55.653  7056  7056 I DG_UPD  : trang-thai co-ban-moi build=2653 size=68747596

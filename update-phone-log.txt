@@ -1,0 +1,3 @@
+--------- beginning of main
+12-03 10:30:07.696  5585  5585 I DG_UPD  : trang-thai dang-kiem-tra
+12-03 10:30:11.179  5585  5585 I DG_UPD  : trang-thai moi-nhat

@@ -1,0 +1,3 @@
+--------- beginning of main
+12-03 10:30:53.177  7056  7056 I DG_UPD  : trang-thai dang-kiem-tra
+12-03 10:30:55.653  7056  7056 I DG_UPD  : trang-thai co-ban-moi build=2653 size=68747596
