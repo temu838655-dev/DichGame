@@ -18,6 +18,7 @@ jobs:
       API: ${{ matrix.api }}
       TARGET: ${{ matrix.target }}
       GPU: ${{ matrix.gpu }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - name: KVM
         run: |
@@ -30,6 +31,7 @@ jobs:
           R="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SM="$R/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SM" --licenses >/dev/null 2>&1 || true
+          mkdir -p "$ANDROID_AVD_HOME"
           t0=$(date +%s)
           "$SM" --install emulator platform-tools "system-images;android-$API;$TARGET;x86_64" --channel=0 >/dev/null
           echo "install seconds: $(( $(date +%s) - t0 ))"
