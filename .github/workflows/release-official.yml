@@ -5,9 +5,6 @@ name: Bản chính thức (Google Play + APK dùng riêng)
 #   - DichGame-rieng.apk : APK cài trực tiếp để dùng riêng (có bộ tự cập nhật như bản thường)
 # Không bao giờ ký bằng khóa cũ nằm trong repo. Chế độ "thử nghiệm" dùng khóa tạm sinh ngay trong lần chạy, chỉ để kiểm tra quy trình.
 on:
-  # Nhánh verify-official/** chỉ để kiểm tra quy trình bằng khóa tạm, không phát hành gì.
-  push:
-    branches: ["verify-official/**"]
   workflow_dispatch:
     inputs:
       selftest:
@@ -70,7 +67,7 @@ jobs:
       # Khóa ký: lấy từ GitHub Secrets. Thiếu thì dừng, không bao giờ rơi về khóa trong repo.
       - name: Nạp khóa ký
         env:
-          SELFTEST: ${{ inputs.selftest || github.event_name == 'push' }}
+          SELFTEST: ${{ inputs.selftest }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
