@@ -217,6 +217,13 @@ jobs:
               --jq '[.[].tagName | select(test("^build-[0-9]+$"))] | sort_by(sub("^build-"; "") | tonumber) | last // empty')"
             if [ -n "$LATEST_TAG" ]; then
               PREVIOUS_BUILD_NO="${LATEST_TAG#build-}"
+              # Release mới nhất đã do workflow "Bản chính thức" tạo (số build từ 100000): từ đó chỉ workflow đó phát hành.
+              if python3 -c "import sys; sys.path.insert(0, 'ci'); from release_compat import is_official_build_no; sys.exit(0 if is_official_build_no(int(sys.argv[1])) else 1)" "$PREVIOUS_BUILD_NO"; then
+                echo "::warning::Release mới nhất ($LATEST_TAG) là bản chính thức. Build APK thường không tạo Release; APK vẫn nằm trong artifact của lần chạy này."
+                echo "CAN_PUBLISH_RELEASE=false" >> "$GITHUB_ENV"
+                echo "Release mới nhất $LATEST_TAG là bản chính thức: bỏ qua việc tạo Release, build vẫn đạt." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
               if [ "$GITHUB_RUN_NUMBER" -le "$PREVIOUS_BUILD_NO" ]; then
                 echo "::error::Số bản dựng mới ($GITHUB_RUN_NUMBER) không cao hơn Release hiện tại ($LATEST_TAG). Dừng phát hành."
                 exit 1

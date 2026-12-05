@@ -45,6 +45,15 @@ def validate_release(
     return expected_phone, expected_tv
 
 
+# Bản dựng chính thức (workflow "Bản chính thức") đánh số từ 100000 + số lần chạy, luôn cao hơn mọi bản dựng thường.
+OFFICIAL_BUILD_FLOOR = 100_000
+
+
+def is_official_build_no(build_no: int) -> bool:
+    """Số build này thuộc dãy bản chính thức: Build APK thường không được tạo Release đè lên dãy đó."""
+    return build_no >= OFFICIAL_BUILD_FLOOR
+
+
 PUBLIC_RELEASE_SIGNING_SECRETS = (
     "KEYSTORE_BASE64",
     "KEYSTORE_PASSWORD",

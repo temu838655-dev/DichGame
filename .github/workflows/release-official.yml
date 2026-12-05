@@ -15,6 +15,10 @@ on:
         description: "Số phiên bản hiển thị (ví dụ 2.1.0)"
         type: string
         default: "2.1.0"
+      publish_release:
+        description: "Đăng APK lên Releases (DichGame.apk + DichGame-TV.apk) để bản cài sẵn tự cập nhật; AAB chỉ để trong artifact"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -27,6 +31,8 @@ jobs:
   official:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -218,3 +224,41 @@ jobs:
             dist/DichGame-rieng.apk
           retention-days: 30
           if-no-files-found: error
+
+      # Tag build-<số> (số build ghi trong app) để app cài sẵn nhận ra bản mới. Chỉ chạy từ nhánh main, không bao giờ ở chế độ thử nghiệm.
+      - name: Đăng bản phát hành (Releases)
+        if: env.SELFTEST_RUN != 'true' && inputs.publish_release && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          APKSIGNER="$BUILD_TOOLS/apksigner"; AAPT="$BUILD_TOOLS/aapt"
+          TV=tv/build/outputs/apk/release/tv-release.apk
+          test -s "$TV"
+          "$APKSIGNER" verify --verbose "$TV"
+          TV_PKG="$("$AAPT" dump badging "$TV" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n1)"
+          test "$TV_PKG" = "com.dichgame.tv"
+          TV_CERT="$("$APKSIGNER" verify --print-certs "$TV" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1)"
+          test "$(echo "$TV_CERT" | tr -d ':' | tr 'A-F' 'a-f')" = "$(echo "$OFFICIAL_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
+          mkdir -p dist/release
+          cp dist/DichGame-rieng.apk dist/release/DichGame.apk
+          cp "$TV" dist/release/DichGame-TV.apk
+          TAG="build-$OFFICIAL_BUILD_NO"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG đã có. Không ghi đè."
+            exit 1
+          fi
+          {
+            echo "Bản $VERSION_NAME, ký bằng khóa phát hành riêng."
+            echo
+            echo "Chứng thư ký SHA-256: $OFFICIAL_CERT_SHA256"
+            echo
+            echo "Máy đang cài bản ký bằng khóa cũ không cập nhật đè được (Android báo xung đột chữ ký): gỡ bản cũ rồi cài lại một lần. Từ bản này trở đi cập nhật bình thường."
+          } > "$RUNNER_TEMP/official-notes.md"
+          gh release create "$TAG" dist/release/DichGame.apk dist/release/DichGame-TV.apk \
+            --target "$GITHUB_SHA" --title "Bản dựng $OFFICIAL_BUILD_NO · $VERSION_NAME" \
+            --notes-file "$RUNNER_TEMP/official-notes.md" --latest
+          echo "Đã đăng Release $TAG (DichGame.apk, DichGame-TV.apk)." >> "$GITHUB_STEP_SUMMARY"
