@@ -72,4 +72,22 @@ class SessionStatsTest {
         o.reset(1, 50)
         assertTrue(!o.report(5 * 60_000L, 50).contains("Nguồn âm thanh"))
     }
+
+    @Test fun stageTimingsAreReportedPerStage() {
+        val s = SessionStats()
+        s.reset(1_000, 80)
+        for (ms in listOf(300L, 400L, 500L)) s.stage("ocr", ms)
+        for (ms in listOf(900L, 1_000L, 2_400L)) s.stage("dich", ms)
+        s.stage("cho", -5); s.stage("cho", 999_999)
+        assertEquals(400L, s.stagePercentile("ocr", 50))
+        assertEquals(2_400L, s.stagePercentile("dich", 100))
+        assertEquals(-1L, s.stagePercentile("cho", 50))
+        s.latency(1_500)
+        val r = s.report(1_000 + 60_000L, 80)
+        assertTrue(r, r.contains("đọc chữ 0.4"))
+        assertTrue(r, r.contains("dịch 1.0"))
+        assertTrue(r, !r.contains("chờ tới lượt"))
+        s.reset(5_000, 80)
+        assertEquals(-1L, s.stagePercentile("ocr", 50))
+    }
 }

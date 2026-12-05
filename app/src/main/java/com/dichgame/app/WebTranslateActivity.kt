@@ -200,8 +200,22 @@ class WebTranslateActivity : Activity() {
     private var source = "cc"          // "cc" hoặc "ocr"
     private var hideOrig = false
     private var adjusting = false
-    private var seq = 0
     private var lastProcessed = ""
+    private class WebJob(val text: String, val replace: Boolean, val seenAt: Long)
+    private class WebShow(val caption: String, val orig: String, val speak: String, val delivery: Delivery?)
+    /** Mọi câu dịch cùng lúc nhưng hiện đúng thứ tự xuất hiện, không câu nào bị bỏ vì có câu mới hơn. */
+    private val webFlight = OrderedFlight<WebJob, TextTranslator.Tr>(64, 25_000L)
+    private val webFusion = SubtitleFusion()
+    private var webPrevSrc = ""
+    private val webPacer by lazy {
+        SubtitlePacer.forPrefs(p.holdRead) { a, b ->
+            val x = a as? WebShow
+            val y = b as? WebShow
+            if (x != null && y != null) {
+                WebShow(x.caption + "\n" + y.caption, listOf(x.orig, y.orig).filter { it.isNotEmpty() }.joinToString("\n"), x.speak + " " + y.speak, y.delivery)
+            } else y ?: x
+        }
+    }
     private var pendingText: String? = null
     private var scanBusy = false
     private var scanStartedAt = 0L
@@ -227,7 +241,6 @@ class WebTranslateActivity : Activity() {
     private var probeFails = 0
     private var faintAt = 0L
     private var faintHitAt = 0L
-    private var latestSrc = ""
     private var heldText: String? = null
 
     private val js = """
@@ -649,7 +662,8 @@ class WebTranslateActivity : Activity() {
         running = true
         cloudRefresh.start()
         everStarted = true
-        lastProcessed = ""; lastShown = ""; lastCand = ""; miss = 0; lastThumb = null; latestSrc = ""
+        lastProcessed = ""; lastShown = ""; lastCand = ""; miss = 0; lastThumb = null
+        webResetFlight()
         langAuto = SourceLangAuto(srcLang, if (source == "cc") 2 else 3)
         resetScanDiag()
         refresh()
@@ -666,7 +680,7 @@ class WebTranslateActivity : Activity() {
         running = false
         heldText = null
         cloudRefresh.stop()
-        seq++
+        webResetFlight()
         ui.removeCallbacks(scanTask)
         ui.removeCallbacks(watchdog)
         ui.removeCallbacks(pendingRun)
@@ -796,23 +810,58 @@ class WebTranslateActivity : Activity() {
         }
         val t = translator
         if (t == null) { Log.i(TAG, "chua co bo dich"); return }
-        val my = ++seq
-        latestSrc = text
         val t0 = System.currentTimeMillis()
+        // bản đầy đủ hơn hoặc biến thể nhiễu của câu vừa rồi thì thay thẳng câu đó, không xếp thành một dòng mới
+        val replace = webPrevSrc.isNotEmpty() &&
+            (webFusion.relation(webPrevSrc, text) != SubtitleFusion.Rel.NONE || OcrGuard.similarity(webPrevSrc, text) >= 0.85f)
+        webPrevSrc = text
+        val slot = webFlight.begin(WebJob(text, replace, t0), t0)
         try {
             t.translateFull(text, null) { tr ->
                 Log.i(TAG, "vi: ${tr.text} (${System.currentTimeMillis() - t0} ms)")
-                // chữ OCR nháy qua lại giữa vài biến thể giống nhau: kết quả của biến thể cũ vẫn dùng được nếu còn giống câu mới nhất
-                val fresh = my == seq || OcrGuard.similarity(text, latestSrc) >= 0.85f
-                if (fresh && running && tr.usable) {
-                    setPanel(tr.caption, if (p.showOrig) text else "")
-                    if (p.speak) speaker?.speak(tr.text, false, tr.delivery)
-                }
+                if (!running || slot.cancelled) return@translateFull
+                webRelease(webFlight.finish(slot, tr.takeIf { it.usable }))
             }
         } catch (e: Throwable) {
             Log.e(TAG, "dich loi", e)
             ErrorLog.add(ErrorLog.AREA_TRANSLATE, "Không dịch được: ${e.message ?: e.javaClass.simpleName}")
+            webRelease(webFlight.finish(slot, null))
         }
+    }
+
+    private fun webRelease(ready: List<OrderedFlight.Ready<WebJob, TextTranslator.Tr>>) {
+        val now = System.currentTimeMillis()
+        for (r in ready) {
+            val tr = r.result
+            if (r.abandoned || tr == null) continue
+            val show = WebShow(tr.caption, if (p.showOrig) r.job.text else "", tr.text, tr.delivery)
+            val item = SubtitlePacer.Item(tr.caption, Src.OCR, webPacer.holdFor(tr.caption), null, show)
+            webPacer.submit(item, now, r.job.replace)?.let { webRender(it) }
+        }
+        webSchedulePoll()
+    }
+
+    private fun webRender(item: SubtitlePacer.Item) {
+        val s = item.payload as? WebShow ?: return
+        setPanel(s.caption, s.orig)
+        if (p.speak) speaker?.speak(s.speak, false, s.delivery)
+    }
+
+    private val webPoll = Runnable {
+        if (running) webPacer.poll(System.currentTimeMillis())?.let { webRender(it) }
+        webSchedulePoll()
+    }
+
+    private fun webSchedulePoll() {
+        ui.removeCallbacks(webPoll)
+        if (running && webPacer.queued > 0) ui.postDelayed(webPoll, 120L)
+    }
+
+    private fun webResetFlight() {
+        webFlight.clear()
+        webPacer.cleared()
+        webPrevSrc = ""
+        ui.removeCallbacks(webPoll)
     }
 
     // ---- nguồn OCR

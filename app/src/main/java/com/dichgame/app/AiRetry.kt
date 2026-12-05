@@ -115,7 +115,12 @@ object AiRetry {
         val jitterRatio: Double = 0.2,
         /** Quá chừng này kể từ lần gọi đầu thì không thử thêm. */
         val budgetMs: Long = 22000,
-    )
+    ) {
+        companion object {
+            /** Dịch phụ đề đang chạy: lỗi chớp nhoáng (503, mất kết nối) thử lại nhanh, lần đọc đã treo lâu thì không đợi thêm. */
+            fun live() = Plan(maxAttempts = 3, maxWaitMs = 1500, backoffMs = 300, maxBackoffMs = 1500, budgetMs = 4000)
+        }
+    }
 
     /**
      * Gọi [call] tới khi được hoặc hết cách. QUOTA: chờ rồi thử lại nếu máy chủ bảo chờ ngắn, còn lâu thì bỏ cuộc ngay.

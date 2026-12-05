@@ -94,19 +94,17 @@ class CaptureService : Service() {
     /** Một việc dịch: một hoặc vài câu hiện cùng lúc (nhiều người nói trên cùng một khung hình). */
     private class Job(val lines: List<Line>, val src: Src, val speechMs: Long, val replace: Boolean, val seenAt: Long)
     private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean)
-    private class Payload(val cards: List<Card>, val seenAt: Long)
-    /** Các câu đã qua bộ hợp nhất, chờ dịch (mỗi lúc chỉ dịch một việc để giữ đúng thứ tự). */
+    private class Payload(val cards: List<Card>, val seenAt: Long, val readyAt: Long = 0L)
+    /** Các câu đã qua bộ hợp nhất, chờ dịch (tối đa 3 việc dịch cùng lúc, kết quả giao đúng thứ tự). */
     private val jobs = java.util.ArrayDeque<Job>()
-    private val maxJobs = 6
-    private var translating = false
-    private var translatingSince = 0L
-    private val translationEpoch = TranslationCallbackEpoch()
+    private val maxJobs = 200
+    private val flight = OrderedFlight<Job, List<Card>>(3, 25_000L)
     private val fusion = SubtitleFusion()
     private val pacer by lazy {
         SubtitlePacer.forPrefs(Prefs(this).holdRead) { a, b ->
             val x = a as? Payload
             val y = b as? Payload
-            if (x != null && y != null) Payload(x.cards + y.cards, minOf(x.seenAt, y.seenAt)) else y ?: x
+            if (x != null && y != null) Payload(x.cards + y.cards, minOf(x.seenAt, y.seenAt), minOf(x.readyAt, y.readyAt)) else y ?: x
         }
     }
     private var audioQueue: GameAudioPcmQueue? = null
@@ -178,8 +176,7 @@ class CaptureService : Service() {
         langSwitchEpoch.invalidate()
         pendingLang = null
         speakers = SpeakerBook(PackStore.cast(p).map { it.name } + p.detectedSpeakers())
-        translationEpoch.invalidate()
-        translating = false
+        flight.clear()
         jobs.clear()
         fusion.clear()
         pacer.cleared()
@@ -713,60 +710,60 @@ class CaptureService : Service() {
         pump()
     }
 
-    /** Mỗi lúc chỉ dịch một việc (giữ đúng thứ tự lời thoại), xong thì đưa cho bộ giữ nhịp quyết định khi nào hiện. */
+    /**
+     * Nhiều việc được dịch cùng lúc để một câu chậm không kéo trễ các câu sau, nhưng kết quả luôn hiện đúng thứ tự lời thoại
+     * và không câu nào bị bỏ. Xong thì đưa cho bộ giữ nhịp quyết định khi nào hiện.
+     */
     private fun pump() {
         if (!running || !ready || editing || narrate) return
         val now = System.currentTimeMillis()
         if (now < menuUntil) return
         pacer.poll(now)?.let { render(it) }
-        if (translating) {
-            if (now - translatingSince < 30_000L) return
-            // Hủy quyền callback của request cũ trước khi chạy job tiếp theo.
-            // Nếu AI trả lời muộn, kết quả cũ không được phép ghi đè phụ đề mới.
-            translating = false
-            translationEpoch.invalidate()
-            stats.inc("dich_treo")
+        releaseReady(flight.reap(now))
+        while (flight.hasRoom()) {
+            val w = jobs.pollFirst() ?: break
+            startJob(w, System.currentTimeMillis())
         }
-        val w = jobs.pollFirst() ?: return
-        translating = true
-        translatingSince = now
-        val token = translationEpoch.begin()
-        translateLines(w, token) { cards ->
-            if (!translationEpoch.isCurrent(token) || !running) return@translateLines
-            translating = false
-            deliver(w, cards)
+    }
+
+    private fun startJob(w: Job, now: Long) {
+        stats.stage("hang", now - w.seenAt)
+        val slot = flight.begin(w, now)
+        translateLines(w, slot) { cards ->
+            if (!running || slot.cancelled) return@translateLines
+            stats.stage("dich", System.currentTimeMillis() - now)
+            releaseReady(flight.finish(slot, cards))
             handler.post { pump() }
         }
     }
 
-    private fun translateLines(w: Job, token: Long, done: (List<Card>) -> Unit) {
+    private fun releaseReady(ready: List<OrderedFlight.Ready<Job, List<Card>>>) {
+        for (r in ready) {
+            if (r.abandoned) { stats.inc("dich_treo"); continue }
+            deliver(r.job, r.result.orEmpty())
+        }
+    }
+
+    private fun translateLines(w: Job, slot: OrderedFlight.Slot<Job, List<Card>>, done: (List<Card>) -> Unit) {
         val t = tt
-        val out = ArrayList<Card>()
-        fun next(i: Int) {
-            // việc đã bị hủy (đổi game, quá hạn) thì không gọi dịch cho các dòng còn lại
-            if (!running || !translationEpoch.isCurrent(token)) return
-            if (i >= w.lines.size) { done(out); return }
-            val line = w.lines[i]
-            if (t == null) {
-                next(i + 1)
-            } else {
-                t.translateFull(line.text, line.speaker) { tr ->
-                    // một cái tên đứng riêng được giữ nguyên là bình thường, không đánh dấu "chưa chắc"
-                    if (tr.usable) out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
-                    next(i + 1)
-                }
+        if (t == null) { done(emptyList()); return }
+        // các dòng của một câu (nhiều người nói) dịch cùng lúc, ghép lại đúng thứ tự dòng
+        val join = OrderedJoin<Card>(w.lines.size) { cards -> done(cards.filterNotNull()) }
+        w.lines.forEachIndexed { i, line ->
+            if (!running || slot.cancelled) return
+            t.translateFull(line.text, line.speaker) { tr ->
+                if (!running || slot.cancelled) return@translateFull
+                // một cái tên đứng riêng được giữ nguyên là bình thường, không đánh dấu "chưa chắc"
+                join.put(i, if (tr.usable) Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike) else null)
             }
         }
-        next(0)
     }
 
     private fun deliver(w: Job, cards: List<Card>) {
         if (cards.isEmpty() || editing || narrate) return
         val now = System.currentTimeMillis()
-        // Nếu một câu đã chậm hơn 8 giây và câu mới đang chờ, bỏ kết quả cũ để không lệch cảnh.
-        if (jobs.isNotEmpty() && now - w.seenAt > 8_000L) { stats.inc("hang_day"); return }
         val text = cards.joinToString(" ") { it.tr.text }
-        val item = SubtitlePacer.Item(text, w.src, pacer.holdFor(text, w.speechMs), cards[0].speaker, Payload(cards, w.seenAt))
+        val item = SubtitlePacer.Item(text, w.src, pacer.holdFor(text, w.speechMs), cards[0].speaker, Payload(cards, w.seenAt, now))
         val shown = pacer.submit(item, now, w.replace)
         if (shown != null) render(shown) else { stats.inc("hang_cho"); scheduleHide() }
     }
@@ -777,7 +774,8 @@ class CaptureService : Service() {
         val at = System.currentTimeMillis()
         for (c in p.cards) RecentLines.add(c.orig, c.tr.text, c.speaker, c.unsure, at)
         // độ trễ: từ lúc chữ được đọc từ màn hình (hoặc lời nghe được nhận dạng xong) tới lúc bản dịch hiện; chưa gồm thời gian nhận dạng giọng nói
-        stats.latency(System.currentTimeMillis() - p.seenAt)
+        stats.latency(at - p.seenAt)
+        if (p.readyAt > 0L) stats.stage("cho", at - p.readyAt)
         scheduleHide()
     }
 
@@ -899,6 +897,7 @@ class CaptureService : Service() {
         if (!running) { finishBusy(); return }
         if (syncGameContext()) { finishBusy(); return }
         val now = System.currentTimeMillis()
+        stats.stage("ocr", now - scanAt)
         val cjk = Prefs.isCjk(lang)
         val lines = ArrayList<OcrLine>()
         for (b in r) {
@@ -996,7 +995,7 @@ class CaptureService : Service() {
     /** Xong một lượt đọc chữ (hoặc dịch menu/vùng): mở khóa quét, và cho câu đang chờ có cơ hội chạy. */
     private fun finishBusy() {
         busy = false
-        if (running && ready && !editing && !narrate && (jobs.isNotEmpty() || pacer.queued > 0)) handler.post { pump() }
+        if (running && ready && !editing && !narrate && (jobs.isNotEmpty() || pacer.queued > 0 || flight.inFlight > 0)) handler.post { pump() }
     }
 
     /** Lỗi đọc chữ: mở khóa để quét lại, chỉ hiện thông báo lỗi của Gemini (không báo lỗi đọc trên máy), tối đa 8 giây một lần. */
@@ -1550,6 +1549,7 @@ class CaptureService : Service() {
     override fun onDestroy() {
         running = false
         cloudRefresh.close()
+        flight.clear()
         jobs.clear()
         retired.forEach { runCatching { it.close() } }
         // dừng thu âm trước, rồi chờ bộ nhận dạng xử lý nốt, cuối cùng mới đóng hàng đợi; làm ở nền để không chặn luồng chính

@@ -109,9 +109,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     private var lastErrAt = 0L
     private var textOnScreen = false
     private var textGoneSince = 0L
-    private var translating = false
-    private var translatingSince = 0L
-    private var translateToken = 0
+    private val flight = OrderedFlight<Job, List<Card>>(3, 25_000L)
     private var speakers = SpeakerBook()
     private var activeGameContext = ""
     private var langTrack: LangSwitchTracker? = null
@@ -120,7 +118,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     private val retired = ArrayList<TextTranslator>()
     private val fusion = SubtitleFusion()
     private val rate = SubtitlePacer.SpeechRate()
-    private val maxJobs = 12
+    private val maxJobs = 200
     private val jobs = java.util.ArrayDeque<Job>()
     @Volatile private var tvLast = ""
     private var tvVoiceWarned = false
@@ -129,12 +127,12 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
     private class Line(val speaker: String?, val text: String, val nameLike: Boolean, val src: Src)
     private class Job(val lines: List<Line>, val src: Src, val speechMs: Long, val replace: Boolean, val seenAt: Long)
     private class Card(val speaker: String?, val orig: String, val tr: TextTranslator.Tr, val unsure: Boolean)
-    private class Payload(val cards: List<Card>, val seenAt: Long)
+    private class Payload(val cards: List<Card>, val seenAt: Long, val readyAt: Long = 0L)
 
     private val pacer = SubtitlePacer.forPrefs(Prefs(act).holdRead) { a, b ->
         val x = a as? Payload
         val y = b as? Payload
-        if (x != null && y != null) Payload(x.cards + y.cards, minOf(x.seenAt, y.seenAt)) else y ?: x
+        if (x != null && y != null) Payload(x.cards + y.cards, minOf(x.seenAt, y.seenAt), minOf(x.readyAt, y.readyAt)) else y ?: x
     }
 
     // ---- gắn vào màn hình
@@ -216,7 +214,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         running = true
         cloudRefresh.start()
         active = true
-        ready = false; busy = false; translating = false
+        ready = false; busy = false; flight.clear()
         cand = ""; stable = 0; last = ""; prevVi = ""
         lastFine = null; lastSig = null; skipRun = 0; copyFails = 0
         textOnScreen = false; textGoneSince = 0L
@@ -265,6 +263,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         active = false
         ready = false
         handler.removeCallbacksAndMessages(null)
+        flight.clear()
         jobs.clear()
         pacer.cleared()
         view.text = ""
@@ -304,8 +303,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         langSwitchEpoch.invalidate()
         pendingLang = null
         speakers = SpeakerBook(PackStore.cast(p).map { it.name } + p.detectedSpeakers())
-        translateToken++
-        translating = false
+        flight.clear()
         jobs.clear()
         fusion.clear()
         pacer.cleared()
@@ -422,7 +420,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
 
     private fun finishBusy() {
         busy = false
-        if (running && ready && (jobs.isNotEmpty() || pacer.queued > 0)) handler.post { pump() }
+        if (running && ready && (jobs.isNotEmpty() || pacer.queued > 0 || flight.inFlight > 0)) handler.post { pump() }
     }
 
     private fun ocrFail(m: String) {
@@ -483,6 +481,7 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         if (!running) { busy = false; return }
         if (syncGameContext()) { busy = false; return }
         val now = System.currentTimeMillis()
+        stats.stage("ocr", now - scanAt)
         val cjk = Prefs.isCjk(lang)
         val lines = ArrayList<OcrLine>()
         for (b in r) {
@@ -593,60 +592,71 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         pump()
     }
 
-    /** Mỗi lúc chỉ dịch một việc (giữ đúng thứ tự lời thoại), xong thì đưa cho bộ giữ nhịp quyết định khi nào hiện. */
+    /**
+     * Nhiều việc được dịch cùng lúc để một câu chậm không kéo trễ các câu sau, nhưng kết quả luôn hiện đúng thứ tự lời thoại
+     * và không câu nào bị bỏ. Xong thì đưa cho bộ giữ nhịp quyết định khi nào hiện.
+     */
     private fun pump() {
         if (!running || !ready) return
         val now = System.currentTimeMillis()
         pacer.poll(now)?.let { render(it) }
-        if (translating) {
-            if (now - translatingSince < 30_000L) return
-            // hủy quyền của yêu cầu cũ: trả lời muộn không được ghi đè phụ đề mới
-            translating = false; translateToken++; stats.inc("dich_treo")
+        releaseReady(flight.reap(now))
+        while (flight.hasRoom()) {
+            val w = jobs.pollFirst() ?: break
+            startJob(w, System.currentTimeMillis())
         }
-        val w = jobs.pollFirst() ?: return
-        translating = true
-        translatingSince = now
-        val token = ++translateToken
-        translateLines(w, token) { cards ->
-            if (token != translateToken || !running) return@translateLines
-            translating = false
-            deliver(w, cards)
+    }
+
+    private fun startJob(w: Job, now: Long) {
+        stats.stage("hang", now - w.seenAt)
+        val slot = flight.begin(w, now)
+        translateLines(w, slot) { cards ->
+            if (!running || slot.cancelled) return@translateLines
+            stats.stage("dich", System.currentTimeMillis() - now)
+            releaseReady(flight.finish(slot, cards))
             handler.post { pump() }
         }
     }
 
-    private fun translateLines(w: Job, token: Int, done: (List<Card>) -> Unit) {
+    private fun releaseReady(ready: List<OrderedFlight.Ready<Job, List<Card>>>) {
+        for (r in ready) {
+            if (r.abandoned) { stats.inc("dich_treo"); continue }
+            deliver(r.job, r.result.orEmpty())
+        }
+    }
+
+    private fun translateLines(w: Job, slot: OrderedFlight.Slot<Job, List<Card>>, done: (List<Card>) -> Unit) {
         val t = tt
-        val out = ArrayList<Card>()
-        fun next(i: Int) {
-            // việc đã bị hủy (đổi game, quá hạn) thì không gọi dịch cho các dòng còn lại
-            if (!running || token != translateToken) return
-            if (i >= w.lines.size) { done(out); return }
-            val line = w.lines[i]
-            if (t == null) {
-                // Đọc Vietsub: không chạy bất kỳ bộ dịch nào, chỉ đọc câu thực sự là tiếng Việt.
-                if (narrate && !line.nameLike && VietsubGuard.isVietnamese(line.text)) {
+        if (t == null) {
+            // Đọc Vietsub: không chạy bất kỳ bộ dịch nào, chỉ đọc câu thực sự là tiếng Việt.
+            val out = ArrayList<Card>()
+            if (narrate) for (line in w.lines) {
+                if (!line.nameLike && VietsubGuard.isVietnamese(line.text)) {
                     out.add(Card(line.speaker, line.text, TextTranslator.Tr(line.text, null, false, "vietsub"), false))
                 }
-                next(i + 1)
-            } else {
-                t.translateFull(line.text, line.speaker) { tr ->
-                    if (tr.usable) {
-                        Log.i(TAG, "dich: ${tr.text}")
-                        out.add(Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
-                    }
-                    next(i + 1)
-                }
+            }
+            done(out)
+            return
+        }
+        // các dòng của một câu (nhiều người nói) dịch cùng lúc, ghép lại đúng thứ tự dòng
+        val join = OrderedJoin<Card>(w.lines.size) { cards -> done(cards.filterNotNull()) }
+        w.lines.forEachIndexed { i, line ->
+            if (!running || slot.cancelled) return
+            t.translateFull(line.text, line.speaker) { tr ->
+                if (!running || slot.cancelled) return@translateFull
+                if (tr.usable) {
+                    Log.i(TAG, "dich: ${tr.text}")
+                    join.put(i, Card(line.speaker, line.text, tr, tr.uncertain && !line.nameLike))
+                } else join.put(i, null)
             }
         }
-        next(0)
     }
 
     private fun deliver(w: Job, cards: List<Card>) {
         if (cards.isEmpty()) return
         val now = System.currentTimeMillis()
         val text = cards.joinToString(" ") { it.tr.text }
-        val item = SubtitlePacer.Item(text, w.src, pacer.holdFor(text, w.speechMs), cards[0].speaker, Payload(cards, w.seenAt))
+        val item = SubtitlePacer.Item(text, w.src, pacer.holdFor(text, w.speechMs), cards[0].speaker, Payload(cards, w.seenAt, now))
         val shown = pacer.submit(item, now, w.replace)
         if (shown != null) render(shown) else { stats.inc("hang_cho"); scheduleHide() }
     }
@@ -656,7 +666,8 @@ class LiveSubs(private val act: Activity, private val video: () -> SurfaceView?)
         showCards(p.cards, item.src)
         val at = System.currentTimeMillis()
         for (c in p.cards) RecentLines.add(c.orig, c.tr.text, c.speaker, c.unsure, at)
-        stats.latency(System.currentTimeMillis() - p.seenAt)
+        stats.latency(at - p.seenAt)
+        if (p.readyAt > 0L) stats.stage("cho", at - p.readyAt)
         scheduleHide()
     }
 
