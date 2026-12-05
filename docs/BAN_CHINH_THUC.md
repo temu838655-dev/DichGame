@@ -35,6 +35,8 @@ Actions → **Bản chính thức** → Run workflow. Ô `version_name` là số
 
 Ô `selftest` chạy thử quy trình bằng khóa tạm. File ra ở chế độ này **không** dùng để phát hành.
 
+Ô `publish_release` (mặc định bật) đăng `DichGame.apk` và `DichGame-TV.apk` lên Releases với tag `build-<100000 + số lần chạy>` để bản cài sẵn tự báo cập nhật; AAB chỉ nằm trong artifact. Chỉ chạy từ nhánh `main`, không bao giờ ở chế độ `selftest`. Sau khi dãy bản chính thức đã có Release, Build APK thường không tạo Release nữa (APK vẫn nằm trong artifact của lần chạy), vì số build thường luôn thấp hơn.
+
 ## 3. APK dùng riêng
 
 Cài `DichGame-rieng.apk`. Vì khác khóa ký với các bản build cũ, Android không cho cài đè: gỡ bản cũ trước (mất cài đặt trong app, hãy ghi lại khóa API).
