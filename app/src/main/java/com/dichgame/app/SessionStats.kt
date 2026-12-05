@@ -10,11 +10,12 @@ import java.util.Locale
 class SessionStats {
     private val counts = HashMap<String, Long>()
     private val latencies = ArrayList<Long>()
+    private val stages = HashMap<String, ArrayList<Long>>()
     private var startAt = 0L
     private var startBattery = -1
 
     @Synchronized fun reset(nowMs: Long, batteryPct: Int) {
-        counts.clear(); latencies.clear(); startAt = nowMs; startBattery = batteryPct
+        counts.clear(); latencies.clear(); stages.clear(); startAt = nowMs; startBattery = batteryPct
     }
 
     @Synchronized fun inc(key: String, n: Long = 1) { counts[key] = (counts[key] ?: 0L) + n }
@@ -39,6 +40,30 @@ class SessionStats {
         if (latencies.isEmpty()) return -1
         val s = latencies.sorted()
         return s[((s.size - 1) * p / 100).coerceIn(0, s.size - 1)]
+    }
+
+    /** Thời gian (ms) của một chặng trong đường dịch: "ocr" đọc chữ, "hang" xếp hàng chờ dịch, "dich" dịch, "cho" chờ tới lượt hiện. */
+    @Synchronized fun stage(name: String, ms: Long) {
+        if (ms < 0 || ms > 120_000) return
+        val list = stages.getOrPut(name) { ArrayList() }
+        if (list.size >= 2_000) list.removeAt(0)
+        list.add(ms)
+    }
+
+    @Synchronized fun stagePercentile(name: String, p: Int): Long {
+        val list = stages[name]
+        if (list.isNullOrEmpty()) return -1
+        val s = list.sorted()
+        return s[((s.size - 1) * p / 100).coerceIn(0, s.size - 1)]
+    }
+
+    private fun stageLine(): String {
+        val parts = ArrayList<String>()
+        for ((key, label) in listOf("ocr" to "đọc chữ", "hang" to "xếp hàng chờ dịch", "dich" to "dịch", "cho" to "chờ tới lượt hiện")) {
+            val mid = stagePercentile(key, 50)
+            if (mid >= 0) parts.add("$label ${sec(mid)}/${sec(stagePercentile(key, 90))}")
+        }
+        return parts.joinToString(", ")
     }
 
     private fun sec(ms: Long) = String.format(Locale.US, "%.1f", ms / 1000.0)
@@ -94,6 +119,8 @@ class SessionStats {
         if (why.isNotEmpty()) sb.append("Dịch trên máy vì AI không dùng được: ").append(why).append('\n')
         val n = synchronized(this) { latencies.size }
         if (n > 0) sb.append("Từ lúc câu xuất hiện tới lúc hiện bản dịch (${n} câu): giữa ${sec(percentile(50))} giây, 90% dưới ${sec(percentile(90))} giây\n")
+        val stageText = stageLine()
+        if (stageText.isNotEmpty()) sb.append("Mỗi chặng mất (giữa/90%, giây): ").append(stageText).append('\n')
         if (startBattery in 0..100 && batteryPct in 0..100 && nowMs > startAt) {
             val drop = startBattery - batteryPct
             val perHour = if (nowMs - startAt >= 10 * 60_000L) " (khoảng ${drop * 3_600_000L / (nowMs - startAt)}% mỗi giờ)" else " (dịch trên 10 phút mới ước lượng được mỗi giờ)"

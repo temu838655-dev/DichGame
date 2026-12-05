@@ -102,12 +102,19 @@ object Ai {
         return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
     }
 
-    internal fun post(url: String, body: JSONObject, headers: Map<String, String>, metric: String = "api_dich_gemini"): String {
+    /** Thời gian chờ khi dịch phụ đề đang chạy: yêu cầu treo thì bỏ sớm để câu sau không phải chờ. */
+    internal const val LIVE_CONNECT_MS = 4_000
+    internal const val LIVE_READ_MS = 10_000
+
+    internal fun post(
+        url: String, body: JSONObject, headers: Map<String, String>, metric: String = "api_dich_gemini",
+        connectMs: Int = 8000, readMs: Int = 20000,
+    ): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 8000
-            c.readTimeout = 20000
+            c.connectTimeout = connectMs
+            c.readTimeout = readMs
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             for ((k, v) in headers) c.setRequestProperty(k, v)
@@ -170,8 +177,11 @@ object Ai {
         throw AiException(429, "Mọi khóa Gemini đều hết lượt", KeyRing.waitMs(keys, scope), perDay = last?.perDay == true)
     }
 
-    private fun geminiPost(p: Prefs, url: String, body: JSONObject): String =
-        withGeminiKey(p, p.geminiModel) { key -> post(url, body, mapOf("x-goog-api-key" to key)) }
+    private fun geminiPost(p: Prefs, url: String, body: JSONObject, live: Boolean): String =
+        withGeminiKey(p, p.geminiModel) { key ->
+            if (live) post(url, body, mapOf("x-goog-api-key" to key), connectMs = LIVE_CONNECT_MS, readMs = LIVE_READ_MS)
+            else post(url, body, mapOf("x-goog-api-key" to key))
+        }
 
     /** Tắt bộ lọc nội dung của Gemini: lời thoại game hay có cảnh đánh nhau, chửi thề... mà bị chặn thì câu đó rơi sang dịch máy. */
     private val SAFETY_CATEGORIES = listOf(
@@ -195,13 +205,13 @@ object Ai {
         return body
     }
 
-    private fun geminiAsk(p: Prefs, url: String, prompt: String, maxTokens: Int): String {
+    private fun geminiAsk(p: Prefs, url: String, prompt: String, maxTokens: Int, live: Boolean): String {
         val r = try {
-            geminiPost(p, url, geminiBody(prompt, safetyAccepted, maxTokens))
+            geminiPost(p, url, geminiBody(prompt, safetyAccepted, maxTokens), live)
         } catch (e: AiException) {
             if (safetyAccepted && AiRetry.shouldRetryWithoutSafetySettings(e.code, e.message.orEmpty())) {
                 // Chỉ fallback khi response nêu rõ safetySettings không tương thích; không retry lỗi key/model/request 400 chung chung.
-                val r2 = geminiPost(p, url, geminiBody(prompt, false, maxTokens))
+                val r2 = geminiPost(p, url, geminiBody(prompt, false, maxTokens), live)
                 safetyAccepted = false
                 r2
             } else throw e
@@ -210,12 +220,13 @@ object Ai {
     }
 
     /** Một lần gọi AI (không thử lại). Dịch câu thì dùng [translateRetry]. */
-    fun translate(p: Prefs, prompt: String, forceCloud: Boolean = false): String {
+    fun translate(p: Prefs, prompt: String, forceCloud: Boolean = false, live: Boolean = false): String {
         val out: String = if (forceCloud || (!p.aiAuto && p.engine == Prefs.ENGINE_CLOUD)) {
             val body = JSONObject()
                 .put("model", p.cloudModel)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-            val r = post(cloudEndpoint(p.cloudUrl), body, mapOf("Authorization" to "Bearer " + p.cloudKey), metric = "api_dich_cloud")
+            val r = if (live) post(cloudEndpoint(p.cloudUrl), body, mapOf("Authorization" to "Bearer " + p.cloudKey), "api_dich_cloud", LIVE_CONNECT_MS, LIVE_READ_MS)
+            else post(cloudEndpoint(p.cloudUrl), body, mapOf("Authorization" to "Bearer " + p.cloudKey), metric = "api_dich_cloud")
             val choice = JSONObject(r).getJSONArray("choices").getJSONObject(0)
             if (choice.optString("finish_reason", "") == "length") throw AiException(AiRetry.CODE_TRUNCATED, "Phản hồi AI bị cắt giữa chừng (hết giới hạn token)")
             choice.getJSONObject("message").getString("content")
@@ -224,10 +235,10 @@ object Ai {
             if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw AiException(400, "Tên model Gemini không hợp lệ. Chỉ dùng mã model, không thêm URL hoặc tham số.")
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
             try {
-                geminiAsk(p, url, prompt, OUTPUT_TOKENS)
+                geminiAsk(p, url, prompt, OUTPUT_TOKENS, live)
             } catch (e: AiException) {
                 if (e.code != AiRetry.CODE_TRUNCATED) throw e
-                geminiAsk(p, url, prompt, OUTPUT_TOKENS_RETRY)
+                geminiAsk(p, url, prompt, OUTPUT_TOKENS_RETRY, live)
             }
         }
         val t = out.trim()
@@ -258,7 +269,7 @@ object Ai {
             if (p.aiAuto && autoCloud(p)) {
                 var primaryError: Exception? = null
                 if (p.geminiKeys().isNotEmpty() && KeyRing.waitMs(p.geminiKeys(), p.geminiModel) == 0L) {
-                    try { return@execute translate(p, prompt) }
+                    try { return@execute translate(p, prompt, live = true) }
                     catch (e: Exception) {
                         if (!AiRetry.canFallback(e)) throw e
                         primaryError = e
@@ -266,14 +277,14 @@ object Ai {
                 }
                 if (cloudWait(p) > 0L) throw primaryError ?: AiException(429, "CloudAPI đang nghỉ", cloudWait(p))
                 try {
-                    return@execute translate(p, prompt, forceCloud = true)
+                    return@execute translate(p, prompt, forceCloud = true, live = true)
                 } catch (e: AiException) {
                     KeyRing.report(p.cloudKey, cloudScope(p), e)
                     throw e
                 }
             }
             try {
-                val r = AiRetry.run(AiRetry.Plan(), { Thread.sleep(it) }) { translate(p, prompt) }
+                val r = AiRetry.run(AiRetry.Plan.live(), { Thread.sleep(it) }) { translate(p, prompt, live = true) }
                 if (!usesGemini(p)) cooldownUntil = 0L
                 r
             } catch (e: Exception) {
