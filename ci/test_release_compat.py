@@ -1,6 +1,6 @@
 import unittest
 
-from release_compat import can_publish_public_release, expected_versions, validate_release
+from release_compat import can_publish_public_release, expected_versions, is_official_build_no, validate_release
 
 
 class ReleaseCompatibilityTests(unittest.TestCase):
@@ -59,3 +59,12 @@ class ReleaseSigningGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OfficialSeriesTests(unittest.TestCase):
+    def test_official_numbers_start_at_one_hundred_thousand(self):
+        self.assertTrue(is_official_build_no(100_001))
+        self.assertTrue(is_official_build_no(100_000))
+        self.assertFalse(is_official_build_no(99_999))
+        self.assertFalse(is_official_build_no(2_653))
+        self.assertFalse(is_official_build_no(0))
