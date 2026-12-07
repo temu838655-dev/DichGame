@@ -65,8 +65,10 @@ run_case() {  # $1 = tên ngắn (phone/tv), $2 = gói, $3 = Activity, $4 = apk 
     has_text "Có bản mới" || fail "[$name] không thấy chữ 'Có bản mới' trên màn hình"
     tap_text "Cập nhật ngay" 20 || { fail "[$name] không thấy nút 'Cập nhật ngay'"; return; }
   else
-    has_text "Có bản mới" || fail "[$name] không thấy nút cập nhật trên màn hình TV"
-    tap_text "Có bản mới" 20 || { fail "[$name] không bấm được nút cập nhật TV"; return; }
+    # TV có thể diễn đạt nhãn là "Có bản mới" hoặc "Có phiên bản mới".
+    # Cả hai đều là cùng nút cập nhật; kiểm tra theo biến thể để tránh lỗi giả do câu chữ.
+    has_text "Có (bản|phiên bản) mới" || fail "[$name] không thấy nút cập nhật trên màn hình TV"
+    tap_text "Có (bản|phiên bản) mới" 20 || { fail "[$name] không bấm được nút cập nhật TV"; return; }
   fi
 
   # đang tải (chụp một ảnh giữa chừng nếu bắt kịp), rồi tải xong thì cần quyền cài đặt
