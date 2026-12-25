@@ -1,0 +1,33 @@
+name: Validate game datasets
+
+on:
+  pull_request:
+    paths:
+      - "datasets/**"
+      - "tools/validate_game_dataset.py"
+      - ".github/workflows/dataset-validation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "datasets/**"
+      - "tools/validate_game_dataset.py"
+      - ".github/workflows/dataset-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dataset JSON files
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r -d '' file; do
+            python tools/validate_game_dataset.py "$file"
+            count=$((count + 1))
+          done < <(find datasets/games -type f -name 'localization_*.json' -print0 2>/dev/null || true)
+          echo "Validated $count dataset file(s)."
