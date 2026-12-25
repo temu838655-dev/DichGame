@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/temu838655-dev/DichGame/main/datasets/schema/game-dataset.schema.json",
+  "title": "DichGame Game Dataset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "game_id",
+    "game_name",
+    "source_language",
+    "target_language",
+    "dataset_type",
+    "version",
+    "entry_count",
+    "entries"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "game_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:_[a-z0-9]+)*$",
+      "maxLength": 80
+    },
+    "game_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "source_language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(?:-[A-Z]{2})?$"
+    },
+    "target_language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(?:-[A-Z]{2})?$"
+    },
+    "dataset_type": {
+      "enum": [
+        "paired",
+        "target_only"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "entry_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500000
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "namespace",
+          "key",
+          "source",
+          "target",
+          "source_hash",
+          "verified"
+        ],
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "source_hash": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
